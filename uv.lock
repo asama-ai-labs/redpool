@@ -552,15 +552,6 @@ wheels = [
 ]
 
 [[package]]
-name = "decorator"
-version = "5.2.1"
-source = { registry = "https://pypi.org/simple" }
-sdist = { url = "https://files.pythonhosted.org/packages/43/fa/6d96a0978d19e17b68d634497769987b16c8f4cd0a7a05048bec693caa6b/decorator-5.2.1.tar.gz", hash = "sha256:65f266143752f734b0a7cc83c46f4618af75b8c5911b00ccb61d0ac9b6da0360", size = 56711, upload-time = "2025-02-24T04:41:34.073Z" }
-wheels = [
-    { url = "https://files.pythonhosted.org/packages/4e/8c/f3147f5c4b73e7550fe5f9352eaa956ae838d5c51eb58e7a25b9f3e2643b/decorator-5.2.1-py3-none-any.whl", hash = "sha256:d316bb415a2d9e2d2b3abcc4084c6502fc09240e292cd76a76afc106a1c8e04a", size = 9190, upload-time = "2025-02-24T04:41:32.565Z" },
-]
-
-[[package]]
 name = "flask"
 version = "3.1.2"
 source = { registry = "https://pypi.org/simple" }
@@ -690,15 +681,13 @@ wheels = [
 ]
 
 [[package]]
-name = "jsonpath-rw"
-version = "1.4.0"
+name = "jsonpath-ng"
+version = "1.17.0"
 source = { registry = "https://pypi.org/simple" }
-dependencies = [
-    { name = "decorator" },
-    { name = "ply" },
-    { name = "six" },
+sdist = { url = "https://files.pythonhosted.org/packages/57/f4/adb52f19b9fca982ae52b85fb444a5b6a5635b0b2970be3ef24a87ef4d10/jsonpath_ng-1.17.0.tar.gz", hash = "sha256:779a24f77c1dce34ed24027afc24f27438e34b931ef40f85b768ea071ced24e9", size = 129131, upload-time = "2026-12-01T00:09:17.645Z" }
+wheels = [
+    { url = "https://files.pythonhosted.org/packages/4e/07/f775b290a5708098c6555454b3a2525b6836c566866879c073efb52d4af5/jsonpath_ng-1.17.0-py3-none-any.whl", hash = "sha256:5a44c1d0a02d3f83228256a4a87fcab017f843bf3e0c091a5bb0054fa89431db", size = 87009, upload-time = "2026-12-01T00:09:16.425Z" },
 ]
-sdist = { url = "https://files.pythonhosted.org/packages/71/7c/45001b1f19af8c4478489fbae4fc657b21c4c669d7a5a036a86882581d85/jsonpath-rw-1.4.0.tar.gz", hash = "sha256:05c471281c45ae113f6103d1268ec7a4831a2e96aa80de45edc89b11fac4fbec", size = 13814, upload-time = "2015-04-19T01:47:15.06Z" }
 
 [[package]]
 name = "jsonpointer"
@@ -1114,15 +1103,6 @@ wheels = [
 ]
 
 [[package]]
-name = "ply"
-version = "3.11"
-source = { registry = "https://pypi.org/simple" }
-sdist = { url = "https://files.pythonhosted.org/packages/e5/69/882ee5c9d017149285cab114ebeab373308ef0f874fcdac9beb90e0ac4da/ply-3.11.tar.gz", hash = "sha256:00c7c1aaa88358b9c765b6d3000c6eec0ba42abca5351b095321aef446081da3", size = 159130, upload-time = "2018-02-15T19:01:31.097Z" }
-wheels = [
-    { url = "https://files.pythonhosted.org/packages/a3/58/35da89ee790598a0700ea49b2a66594140f44dec458c07e8e3d4979137fc/ply-3.11-py2.py3-none-any.whl", hash = "sha256:096f9b8350b65ebd2fd1346b12452efe5b9607f7482813ffca50c22722a807ce", size = 49567, upload-time = "2018-02-15T19:01:27.172Z" },
-]
-
-[[package]]
 name = "prometheus-client"
 version = "0.24.1"
 source = { registry = "https://pypi.org/simple" }
@@ -1472,19 +1452,20 @@ wheels = [
 
 [[package]]
 name = "redfish"
-version = "3.3.4"
+version = "3.4.2"
 source = { registry = "https://pypi.org/simple" }
 dependencies = [
     { name = "jsonpatch" },
-    { name = "jsonpath-rw" },
+    { name = "jsonpath-ng" },
     { name = "jsonpointer" },
     { name = "requests" },
     { name = "requests-toolbelt" },
     { name = "requests-unixsocket" },
+    { name = "urllib3", extra = ["zstd"] },
 ]
-sdist = { url = "https://files.pythonhosted.org/packages/df/b9/e0441673427e982c7cc705dfe4ecb4746ecdf70e9c9eb343a33d86789197/redfish-3.3.4.tar.gz", hash = "sha256:77257477a8bc3880ae740be5ded6bc0a6803e0c1c9f71289051be1d5ff2ed0e2", size = 42238, upload-time = "2025-08-29T19:33:31.399Z" }
+sdist = { url = "https://files.pythonhosted.org/packages/44/c4/69cc11949d6cae2f2df4ea75008e06df0b85c8dd57edfd91024bcd1b1720/redfish-3.4.2.tar.gz", hash = "sha256:dbe4677252a767f56ea912c30e171fde505fc1b7022422c8916de971629a3baf", size = 50202, upload-time = "2026-10-23T19:30:43.897Z" }
 wheels = [
-    { url = "https://files.pythonhosted.org/packages/c4/2e/4525e832225e628f96e73bce688ca8bbb57578ceddfafb21408ab9035898/redfish-3.3.4-py3-none-any.whl", hash = "sha256:a72cbe6dac4df8b2a41d701592866705901a06b9a3410ecfe8c5d49d728c72b0", size = 43678, upload-time = "2025-08-29T19:33:29.997Z" },
+    { url = "https://files.pythonhosted.org/packages/ca/b6/bcb2c97fabacc2f4298ffb8003437bbd2a88a5226ccbe5396e6141168e1b/redfish-3.4.2-py3-none-any.whl", hash = "sha256:ed4488ed0fe5ddd284dcbd182b0642a8876505a17c1e188af5081014b7e0a332", size = 51443, upload-time = "2026-10-23T19:30:42.362Z" },
 ]
 
 [[package]]
@@ -1928,6 +1909,11 @@ source = { registry = "https://pypi.org/simple" }
 sdist = { url = "https://files.pythonhosted.org/packages/e3/05/b17359e1cefb4f909b5e40b1b90a496d987258916dbbf88e842c729f510e/urllib3-2.8.0.tar.gz", hash = "sha256:63bf2ead4c879426ebf22ef2a781eeb4aa3b4ae798a0435506f8687fd5bb9b63", size = 458972, upload-time = "2026-09-15T19:29:36.253Z" }
 wheels = [
     { url = "https://files.pythonhosted.org/packages/92/9d/c4e665119135114480843e7ab388fa94d8480650450e6f8e26b70d323a4c/urllib3-2.8.0-py3-none-any.whl", hash = "sha256:0cf3cae568d36aa9576b28dfb35f11328f1cb974ca7647d9475ebb86c75ac6e3", size = 135717, upload-time = "2026-09-15T19:29:34.577Z" },
+]
+
+[package.optional-dependencies]
+zstd = [
+    { name = "backports-zstd", marker = "python_full_version < '3.14'" },
 ]
 
 [[package]]
