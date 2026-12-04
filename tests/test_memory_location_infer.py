@@ -168,6 +168,21 @@ class TestMergeMemoryLocation(unittest.TestCase):
                         },
                     )
 
+    def test_dell_models_sharing_a_documented_channel_table(self):
+        for model, twin in [
+            ("PowerEdge R730", "PowerEdge R630"),
+            ("PowerEdge R640", "PowerEdge R740"),
+            ("PowerEdge R740xd", "PowerEdge R740"),
+            ("PowerEdge R660", "PowerEdge R760"),
+            ("PowerEdge R6625", "PowerEdge R7625"),
+        ]:
+            for label in ("DIMM A1", "DIMM A2", "DIMM B1", "DIMM B4"):
+                with self.subTest(model=model, label=label):
+                    got = generate_memory_location(_ctx({"Name": label}, model=model))
+                    want = generate_memory_location(_ctx({"Name": label}, model=twin))
+                    self.assertIsNotNone(want)
+                    self.assertEqual(got, want)
+
     def test_lenovo_two_dimm_channels_on_both_sockets(self):
         # Board labels 1–16 repeat as 17–32 on processor 2.
         for model in (
@@ -175,6 +190,8 @@ class TestMergeMemoryLocation(unittest.TestCase):
             "ThinkSystem SR680a/SR780a V3",
             "ThinkSystem SR780a V3",
             "ThinkSystem SR650 V2",
+            "ThinkSystem SR630 V2",
+            "ThinkSystem SR670 V2",
         ):
             for socket in (0, 1):
                 for position in range(16):
@@ -185,7 +202,7 @@ class TestMergeMemoryLocation(unittest.TestCase):
                         "Slot": 16 * socket + position + 1,
                     }
                     imc, channel = 2, 4
-                    if model != "ThinkSystem SR650 V2":
+                    if "V3" in model:
                         imc = (3, 2, 0, 1)[position // 4]
                         local_channel = (1, 0, 1, 0, 0, 1, 0, 1)[position // 2]
                         channel = 2 * imc + local_channel

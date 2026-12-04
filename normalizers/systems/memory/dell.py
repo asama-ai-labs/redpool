@@ -408,13 +408,27 @@ _R760: Dict[str, _MemoryLocationQuad] = {
     "DIMM B16": (1, 3, 7, 1),
 }
 
+# Models below reuse another model's table because their Installation and Service /
+# Owner's Manual "Memory channels" table gives the identical label-to-channel grouping
+# (compared table to table; manuals do not state which socket of a pair is populated first,
+# so slot order follows the existing table).
+# R730: https://www.dell.com/support/manuals/en-in/poweredge-r730-dsms/r730_ompublication/system-memory?guid=guid-77d112e3-72cf-40bf-bcf6-6a61e3a2520d&lang=en-us
+# R640, Table 21 (Memory channels): https://dl.dell.com/topicspdf/poweredge-r640_owners-manual_en-us.pdf
+# R740xd, Table 19 (Memory channels): https://dl.dell.com/topicspdf/poweredge-r740xd_owners-manual_en-us.pdf
+# R660, Table 107 (Memory channels): https://dl.dell.com/content/manual32934854-dell-poweredge-r660-installation-and-service-manual.pdf?language=en-us
+# R6625, Tables 95-96 (Memory channels A-L): https://dl.dell.com/content/manual24982979-dell-poweredge-r6625-installation-and-service-manual.pdf?language=en-us
 _LOCATOR_MAP: Dict[tuple[str, str], Dict[str, _MemoryLocationQuad]] = {
     ("dell", "poweredger630"): _R630,
+    ("dell", "poweredger730"): _R630,
+    ("dell", "poweredger640"): _R740,
     ("dell", "poweredger740"): _R740,
+    ("dell", "poweredger740xd"): _R740,
     # R6525 ISM uses the same 8-channel 2-DPC silk as R7525.
     ("dell", "poweredger6525"): _R6525,
     ("dell", "poweredger7525"): _R7525,
+    ("dell", "poweredger660"): _R760,
     ("dell", "poweredger760"): _R760,
+    ("dell", "poweredger6625"): _R7625,
     ("dell", "poweredger7625"): _R7625,
 }
 

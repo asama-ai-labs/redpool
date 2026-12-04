@@ -42,7 +42,7 @@ Series that exist on only one side are listed below. Every model also has label 
 - **Intel thermal and power.** M50CYP2SBSTD gains voltage, power-supply, fan, and thermal-sensor families (+304). Direct does not emit those series.
 - **GPU power limit.** `redfish_processor_power_limit_watts` (8 series) on SR675 V3, SR680a V3 610, and SR680a V3 910.
 - **Lenovo ports.** Network port health, info, and state go from 2 to 4 on SR630 V2 and SR650 V2, and gain two ports on SR680a V3 610 (10 to 12) and 910 (9 to 11).
-- **Lenovo power-supply output.** On every Lenovo model, `redfish_powersupply_output_watts` on the direct path repeats the chassis total on each supply (for example 2285 W on all eight SR680a V3 310 supplies). Redpool reports the per-supply reading (about 230–320 W on those supplies).
+- **Lenovo power-supply output.** On every Lenovo model, `redfish_powersupply_output_watts` on the direct path repeats the chassis total on each supply (for example 2285 W on all eight SR680a V3 310 supplies). Redpool reports the per-supply reading (about 230–320 W on those supplies). On SR630 V2 the direct path reports 333 W on both supplies, while redpool sets `LastPowerOutputWatts` to `null`, so the exporter falls back to each supply’s own `PowerOutputWatts` and reports 171 W and 153 W.
 - **Supermicro multinode.** SYS-220TP-HTTR gains `redfish_chassis_multinode_*` and `redfish_multinode_chassis_info` (+33).
 
 ## Series redpool drops

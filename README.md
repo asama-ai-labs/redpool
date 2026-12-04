@@ -23,7 +23,7 @@ Redfish Client  ──>  mitmproxy + redpool  ──>  BMC (iDRAC / iLO / XCC / 
                          └── Exposes Prometheus /metrics on :9101
 ```
 
-Redpool runs as a [mitmproxy](https://mitmproxy.org/) addon. Clients (like [fishymetrics](https://github.com/comcast/fishymetrics)) point their HTTPS proxy to redpool. Authentication, TLS, and URL routing are handled transparently by mitmproxy.
+Redpool runs as a [mitmproxy](https://mitmproxy.org/) addon. Clients (like [fishymetrics](https://github.com/comcast/fishymetrics)) point their HTTPS proxy to redpool. mitmproxy handles the proxy protocol, TLS termination, and caller authentication (`proxyauth`). The Redpool addon then serves each request itself: it applies the target allowlist, fetches the resource from the BMC with its own per-BMC client session, and normalizes the response.
 
 **Sharded mode:** `redpool-shard-proxy` runs several mitmdump workers behind one **front** port. CONNECT / HTTP proxy traffic is routed by upstream `host:port` with **`sha256(host:port)[:8] % N`**. Each worker has its own mitm port and metrics port (`proxy.metrics_port` + *i* from `redpool.yaml`, or `--metrics-port-base`). Arguments after `--` go to every mitmdump. **Production:** **`redpool-shard-worker@N`**, **`redpool-shard-front`**, **`redpool-shard.target`** (see below).
 

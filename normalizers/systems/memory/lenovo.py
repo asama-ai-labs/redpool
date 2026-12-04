@@ -73,7 +73,19 @@ def _dec1_bmc_socket(v: int) -> int:
 # SR650 V2 reports the controller and socket-wide channel directly. The table
 # gives the within-channel slot for board DIMMs 1–16 (17–32 on socket 2).
 # https://pubs.lenovo.com/sr650-v2/dimm_installation_rules_2
+# SR630 V2 prints the identical slot and channel table and population rules:
+# https://pubs.lenovo.com/sr630-v2/dimm_installation_rules_2
+# SR670 V2 labels channels differently but pairs the same board slots within a
+# channel, with the farthest slot (higher number on 9–16, lower on 1–8) as slot 0:
+# https://pubs.lenovo.com/sr670-v2/memory_module_installation_order
+# The manuals do not say what XCC reports for SR630 V2 and SR670 V2; like SR650 V2,
+# the controller and channel are assumed to be passed through by the BMC.
 _SR650_V2_SLOTS = (0, 1, 0, 1, 0, 1, 0, 1, 1, 0, 1, 0, 1, 0, 1, 0)
+_SR650_V2_MODELS = {
+    "thinksystemsr630v2",
+    "thinksystemsr650v2",
+    "thinksystemsr670v2",
+}
 
 # Board DIMM number -> (socket, memory controller, socket-wide channel, slot).
 # https://pubs.lenovo.com/sr680a-v3/memory_module_installation_order
@@ -140,7 +152,7 @@ def lenovo_bmc_to_canonical_memory_location(
             return location
         return None
 
-    if model_fold != "thinksystemsr650v2" or not 1 <= slot <= 32:
+    if model_fold not in _SR650_V2_MODELS or not 1 <= slot <= 32:
         return None
 
     board_socket, position = divmod(slot - 1, 16)

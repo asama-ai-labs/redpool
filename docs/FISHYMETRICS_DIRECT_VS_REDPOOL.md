@@ -20,7 +20,7 @@ Compared `fishymetrics_direct.prom` with `fishymetrics_redpool.prom` for each fi
 | HPE/ProLiant_DL380a_Gen11 | 145 | 145 | 0 |
 | HPE/ProLiant_DL385_Gen10_Plus | 139 | 139 | 0 |
 | Intel/M50CYP2SBSTD | 30 | 152 | +122 |
-| Lenovo/ThinkSystem_SR630_V2 | 84 | 84 | 0 |
+| Lenovo/ThinkSystem_SR630_V2 | 84 | 82 | −2 |
 | Lenovo/ThinkSystem_SR650_V2 | 121 | 121 | 0 |
 | Lenovo/ThinkSystem_SR675_V3 | 110 | 110 | 0 |
 | Lenovo/ThinkSystem_SR680a_V3_310 | 175 | 175 | 0 |
@@ -38,11 +38,12 @@ Series that exist on only one side are listed below. Every model also has label 
 
 ## Series redpool drops
 
+- **Lenovo SR630 V2 power-supply output.** `redfish_power_supply_output` is absent on redpool (−2). Direct reports 333 W on both supplies, the chassis total, repeated. The supplies' own `PowerOutputWatts` are 171 W and 153 W, and they sum to 324 W. For this model redpool sets `LastPowerOutputWatts` to `null` when it matches that sum, and fishymetrics reads only `LastPowerOutputWatts`, so it emits no series. `redfish_power_supply_input_watts` is unchanged.
 - **Supermicro PWM fans.** ARS-110M-NR direct emits `redfish_thermal_fan_speed` and `redfish_thermal_fan_status` for FAN1–FAN6 (RPM, about 8800) and for Pwm 1–Pwm 6 (duty cycle 37). Redpool keeps FAN1–FAN6 only. The speed gauge on those fans is 37, the PWM duty cycle, and the six Pwm speed series and six Pwm status series are absent (−12). Thermal sensor series stay on both paths.
 
 ## Value changes on shared series
 
-- **Lenovo power-supply output.** `redfish_power_supply_output` on SR630 V2, SR650 V2, SR675 V3, and SR680a V3 310/610/910. Direct repeats one chassis total on every supply (158, 399, 1105, or 2285). Redpool reports that supply’s own output (for example SR630 PSU1 158 → 86, PSU2 158 → 75).
+- **Lenovo power-supply output.** `redfish_power_supply_output` on SR650 V2, SR675 V3, and SR680a V3 310/610/910. Direct repeats one chassis total on every supply (399, 1105, or 2285). Redpool reports that supply’s own output. SR630 V2 is handled differently and is listed under the series redpool drops.
 - **Lenovo thermal summary.** `redfish_thermal_summary_status` is 0 on direct and 1 on redpool for all six Lenovo models. Same labels.
 - **Lenovo GPU health.** `redfish_cpu_status` for the eight GPUs on SR675 V3 and on each SR680a V3 is 0 on direct and 1 on redpool. The `model` label is filled at the same time (`NVIDIA H100 NVL` on SR675, `NVIDIA H200` on the SR680a models).
 
@@ -71,4 +72,4 @@ uv run python scripts/generate_fishymetrics_golden.py
 
 ## Recommendation
 
-Use redpool in front of fishymetrics. It fills processor model strings (including Lenovo GPUs and the Ampere and Intel CPU names), expands memory and power-supply manufacturers, names HPE supplies per bay, drops the Dell `Status` suffix on PSU names, and strips the Lenovo `Tach` suffix from fan names. It reports each Lenovo supply’s own output watts, sets Lenovo thermal summary and GPU health to OK, and exposes the Intel fan, thermal, voltage, and power-supply series that the direct scrape misses. It also exposes the six DL380 Gen10 SR volumes. On Supermicro ARS-110M-NR the PWM entries share the physical fan name, so the speed gauge is the duty cycle and the separate Pwm series are absent.
+Use redpool in front of fishymetrics. It fills processor model strings (including Lenovo GPUs and the Ampere and Intel CPU names), expands memory and power-supply manufacturers, names HPE supplies per bay, drops the Dell `Status` suffix on PSU names, and strips the Lenovo `Tach` suffix from fan names. It reports each Lenovo supply’s own output watts (except on the SR630 V2, where it drops the series), sets Lenovo thermal summary and GPU health to OK, and exposes the Intel fan, thermal, voltage, and power-supply series that the direct scrape misses. It also exposes the six DL380 Gen10 SR volumes. On Supermicro ARS-110M-NR the PWM entries share the physical fan name, so the speed gauge is the duty cycle and the separate Pwm series are absent.
