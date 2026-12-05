@@ -72,6 +72,11 @@ members = ["redfish-snapshot"]
 # Vendored and fixture trees are not first-party code.
 extend-exclude = ["third_party", "fixtures", ".venv"]
 
+[tool.ruff.lint]
+# Ruff 0.17 widened the default rule set (pyupgrade, bugbear, simplify, ...).
+# Pin the previous defaults so the toolchain bump does not change lint behaviour.
+select = ["E4", "E7", "E9", "F"]
+
 [tool.mypy]
 # Lenient by design: flag clear errors in first-party code without requiring
 # annotations throughout. Tighten module by module over time.
