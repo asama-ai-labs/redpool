@@ -1417,8 +1417,13 @@ class RedfishProxy:
 
             # Request rewrite: vendor rule provides backend path and optional hooks (no vendor logic here)
             if method.upper() == "GET":
+                # Rules, hooks and the normalizer see the resource path only. A query
+                # (?$select, ?$expand) must not change which rule matches, and must not
+                # reach the BMC on the rewritten path, where it could drop properties
+                # the merge hooks need. $select is applied to the final body below.
+                rewrite_path = path.split("?", 1)[0]
                 rewrite = get_request_rewrite(
-                    server_metadata.vendor, path, client=client
+                    server_metadata.vendor, rewrite_path, client=client
                 )
                 if rewrite:
                     backend_path, from_prefix, to_prefix, rule = rewrite
@@ -1449,7 +1454,7 @@ class RedfishProxy:
                                 resp = None
                             resp_status = getattr(resp, "status", 0) if resp else 0
                         call = RewriteCall(
-                            client, path, backend_path, from_prefix, to_prefix
+                            client, rewrite_path, backend_path, from_prefix, to_prefix
                         )
                         if resp_status != 200 and rule.on_backend_error is not None:
                             result = rule.on_backend_error(call, resp_status)
@@ -1457,6 +1462,7 @@ class RedfishProxy:
                                 body, status = result
                                 if isinstance(body, dict):
                                     _apply_collector_response_compat(body)
+                                body = _apply_select(body, path)
                                 self._record_metrics(
                                     vendor_label,
                                     model_label,
@@ -1476,12 +1482,15 @@ class RedfishProxy:
                                     body, from_prefix, to_prefix
                                 )
                                 _apply_collector_response_compat(body)
+                                norm_status = "normalized"
                                 if (
                                     rule.should_normalize_single is not None
-                                    and rule.should_normalize_single(path, backend_path)
+                                    and rule.should_normalize_single(
+                                        rewrite_path, backend_path
+                                    )
                                 ):
                                     normalizer = self.get_normalizer_for_path(
-                                        path, client
+                                        rewrite_path, client
                                     )
                                     if normalizer:
                                         try:
@@ -1491,20 +1500,40 @@ class RedfishProxy:
                                                 vendor=server_metadata.vendor,
                                                 redfish_client=client,
                                                 model=server_metadata.model,
-                                                resource_path=path,
+                                                resource_path=rewrite_path,
                                             )
-                                        except Exception:
-                                            pass
+                                        except Exception as e:
+                                            # Same handling as _build_proxy_response: serve
+                                            # the rewritten body, but log and count it.
+                                            self.logger.error(
+                                                f"Normalization failed for {path}, "
+                                                f"serving the rewritten response: {e}"
+                                            )
+                                            self.logger.debug(traceback.format_exc())
+                                            metrics.NORMALIZATION_ERRORS.labels(
+                                                vendor=vendor_label,
+                                                model=model_label,
+                                                target=metrics_target,
+                                                path_pattern=rewrite_path,
+                                            ).inc()
+                                            norm_status = "passthrough"
+                                body = _apply_select(body, path)
                                 self._record_metrics(
                                     vendor_label,
                                     model_label,
                                     metrics_target,
                                     method,
                                     "200",
-                                    "normalized",
+                                    norm_status,
                                     start,
                                 )
-                                return (body, server_metadata, 200, "normalized", {})
+                                return (
+                                    body,
+                                    server_metadata,
+                                    200,
+                                    norm_status,
+                                    self._extract_passthrough_headers(resp),
+                                )
                     finally:
                         release_rest_response(resp)
 
