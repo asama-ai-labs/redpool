@@ -125,3 +125,88 @@ def test_a_request_with_query_args_or_headers_is_not_cached():
     base.value = "newer"
     assert c.get("/redfish/v1/Systems/1", args={"$select": "Id"}).dict["v"] == "newer"
     assert c.get("/redfish/v1/Systems/1", headers={"X-A": "b"}).dict["v"] == "newer"
+
+
+class _ActionBmc(_Base):
+    """A BMC whose actions change the resource that owns them, not the action URI."""
+
+    def __init__(self):
+        super().__init__()
+        self.power = "On"
+        self.entries = 3
+
+    def get(self, path, args=None, headers=None):
+        path = path.split("?", 1)[0]
+        if path.endswith("/Entries"):
+            return _Resp({"Members@odata.count": self.entries})
+        return _Resp({"PowerState": self.power, "v": self.value})
+
+    def post(self, path, body=None, **kw):
+        self.calls.append(("post", path))
+        if path.endswith("/ComputerSystem.Reset"):
+            self.power = "Off"
+        if path.endswith("/LogService.ClearLog"):
+            self.entries = 0
+        return _Resp({})
+
+
+def _action_client(scope="a", bmc=None, cache=None):
+    bmc = bmc or _ActionBmc()
+    cache = cache or InMemoryCache(ttl_seconds=60)
+    return (
+        bmc,
+        cache,
+        CachedRedfishClient(bmc, cache, logging.getLogger("t"), auth_scope=scope),
+    )
+
+
+def test_reset_action_invalidates_the_system_it_acts_on():
+    bmc, cache, c = _action_client()
+    _, _, other = _action_client(scope="b", bmc=bmc, cache=cache)
+    for client in (c, other):
+        assert client.get("/redfish/v1/Systems/1").dict["PowerState"] == "On"
+        client.get("/redfish/v1/Systems/1?$select=PowerState")
+
+    c.post(
+        "/redfish/v1/Systems/1/Actions/ComputerSystem.Reset",
+        body={"ResetType": "ForceOff"},
+    )
+
+    assert c.get("/redfish/v1/Systems/1").dict["PowerState"] == "Off"
+    assert other.get("/redfish/v1/Systems/1").dict["PowerState"] == "Off"
+    assert c.get("/redfish/v1/Systems/1?$select=PowerState").dict["PowerState"] == "Off"
+
+
+def test_clear_log_action_invalidates_the_log_entries_under_it():
+    _, _, c = _action_client()
+    entries = "/redfish/v1/Systems/1/LogServices/Sel/Entries"
+    assert c.get(entries).dict["Members@odata.count"] == 3
+
+    c.post("/redfish/v1/Systems/1/LogServices/Sel/Actions/LogService.ClearLog", body={})
+
+    assert c.get(entries).dict["Members@odata.count"] == 0
+
+
+def test_oem_action_invalidates_its_owner():
+    bmc, _, c = _action_client()
+    c.get("/redfish/v1/Managers/1")
+    bmc.value = "reset"
+    c.post("/redfish/v1/Managers/1/Actions/Oem/DellManager.ResetToDefaults", body={})
+    assert c.get("/redfish/v1/Managers/1").dict["v"] == "reset"
+
+
+def test_action_leaves_other_resources_cached():
+    bmc, _, c = _action_client()
+    for path in (
+        "/redfish/v1/Systems/10",  # shares a prefix with Systems/1, not its subtree
+        "/redfish/v1/Systems",
+        "/redfish/v1/Chassis/1",
+    ):
+        c.get(path)
+
+    c.post("/redfish/v1/Systems/1/Actions/ComputerSystem.Reset", body={})
+
+    bmc.value = "changed"
+    assert c.get("/redfish/v1/Systems/10").dict["v"] == "old"
+    assert c.get("/redfish/v1/Systems").dict["v"] == "old"
+    assert c.get("/redfish/v1/Chassis/1").dict["v"] == "old"
