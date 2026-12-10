@@ -122,7 +122,12 @@ def _apply_select(body: Any, path: str) -> Any:
     values = query.get("$select")
     if not values:
         return body
-    wanted = {name.strip() for v in values for name in v.split(",") if name.strip()}
+    wanted = {
+        name.strip().split("/", 1)[0]
+        for value in values
+        for name in value.split(",")
+        if name.strip()
+    }
     if not wanted:
         return body
     return {k: v for k, v in body.items() if k in wanted or k.startswith("@odata.")}
