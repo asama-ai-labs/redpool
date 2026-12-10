@@ -69,14 +69,10 @@ def normalize_power_supply(
     out["PartNumber"] = _power_supply_part_number(item)
     out["LineInputVoltage"] = item.get("LineInputVoltage")
     out["PowerInputWatts"] = item.get("PowerInputWatts")
-    out["LastPowerOutputWatts"] = item.get("LastPowerOutputWatts") or item.get(
-        "PowerOutputWatts"
-    )
-    if (
-        out.get("LastPowerOutputWatts") is None
-        and item.get("PowerOutputWatts") is not None
-    ):
-        out["LastPowerOutputWatts"] = item["PowerOutputWatts"]
+    last_watts = item.get("LastPowerOutputWatts")
+    if last_watts is None:
+        last_watts = item.get("PowerOutputWatts")
+    out["LastPowerOutputWatts"] = last_watts
     out["Status"] = item.get("Status") or {}
     out["HotPluggable"] = power_supply_hot_pluggable(item)
     if ctx is not None:

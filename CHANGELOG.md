@@ -4,6 +4,9 @@ All notable changes to Redpool are recorded here. The format follows [Keep a Cha
 
 ## [Unreleased]
 
+### Fixed
+- Fixed power supply normalization (`normalize_power_supply`) to preserve valid zero-watt `LastPowerOutputWatts` readings instead of treating them as missing values (#38).
+
 ## [1.0.0] - 2026-11-25
 
 First public release of Redpool.
