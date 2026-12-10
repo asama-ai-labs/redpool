@@ -26,7 +26,7 @@ class InMemoryCache(Generic[K, V]):
         self._ttl_seconds = ttl_seconds
         self._lock = threading.Lock()
         self._name = name
-        self._last_sweep = time.time()
+        self._last_sweep = time.monotonic()
         self.logger = logging.getLogger("redpool.cache")
 
     def get(self, key: K) -> Optional[V]:
@@ -47,7 +47,7 @@ class InMemoryCache(Generic[K, V]):
                 return None
 
             value, timestamp = self._cache[key]
-            if time.time() - timestamp > self._ttl_seconds:
+            if time.monotonic() - timestamp > self._ttl_seconds:
                 self.logger.debug(f"Cache EXPIRED: {key}")
                 del self._cache[key]
                 metrics.CACHE_OPS.labels(
@@ -68,7 +68,7 @@ class InMemoryCache(Generic[K, V]):
         """
         with self._lock:
             self.logger.debug(f"Cache SET: {key}")
-            now = time.time()
+            now = time.monotonic()
             if now - self._last_sweep >= self._ttl_seconds:
                 self._sweep_expired(now)
                 self._last_sweep = now

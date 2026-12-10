@@ -147,13 +147,22 @@ class CredentialScopingTests(unittest.TestCase):
 
 class CacheSweepTests(unittest.TestCase):
     def test_set_removes_expired_entries_that_are_never_read_again(self) -> None:
-        with patch("redpool.cache.time.time", return_value=0.0):
+        with patch("redpool.cache.time.monotonic", return_value=0.0):
             cache = InMemoryCache(ttl_seconds=10, name="sweep-test")
             cache.set("stale", 1)
-        with patch("redpool.cache.time.time", return_value=20.0):
+        with patch("redpool.cache.time.monotonic", return_value=20.0):
             cache.set("fresh", 2)
         self.assertNotIn("stale", cache._cache)
         self.assertIn("fresh", cache._cache)
+
+    def test_cache_expiration_uses_monotonic_clock(self) -> None:
+        with patch("redpool.cache.time.monotonic", return_value=100.0):
+            cache = InMemoryCache(ttl_seconds=10)
+            cache.set("key", "value")
+
+        # Simulate 11 seconds passing.
+        with patch("redpool.cache.time.monotonic", return_value=111.0):
+            self.assertIsNone(cache.get("key"))
 
 
 if __name__ == "__main__":

@@ -22,7 +22,7 @@ def _violations() -> list[str]:
     for path in sorted(NORMALIZERS.rglob("*.py")):
         if path.name in _EXEMPT:
             continue
-        tree = ast.parse(path.read_text(encoding="utf-8"))
+        tree = ast.parse(path.read_text())
         rel = path.relative_to(NORMALIZERS.parent)
         for node in tree.body:
             value = None

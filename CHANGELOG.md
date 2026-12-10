@@ -4,12 +4,6 @@ All notable changes to Redpool are recorded here. The format follows [Keep a Cha
 
 ## [Unreleased]
 
-### Changed
-- An unreachable BMC now answers `502 Bad Gateway`, or `504 Gateway Timeout` when it does not respond in time, instead of `500` or `404`. The error log names the underlying exception.
-
-### Fixed
-- A Redfish action now clears the cached reads of the resource it acts on. Posting `ComputerSystem.Reset` used to leave the system's old `PowerState` in the response cache for up to `cache.response_ttl`, and `LogService.ClearLog` left the old log `Entries`. An action posted to `<resource>/Actions/...` now drops `<resource>` and everything under it, for every credential scope.
-
 ## [1.0.0] - 2026-11-25
 
 First public release of Redpool.
