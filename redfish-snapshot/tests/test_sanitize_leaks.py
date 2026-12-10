@@ -4,7 +4,10 @@
 """Leak-review rules: identifiers hidden in other keys, encodings and free text."""
 
 import json
+import os
 from datetime import datetime, timedelta
+
+import pytest
 
 from redfish_snapshot.postprocess import sanitize_mockups
 from redfish_snapshot.sanitize import (
@@ -363,6 +366,10 @@ def test_time_policy_marker_makes_a_rerun_change_nothing(tmp_path):
     assert json.loads(meta.read_text())["time_policy"] == TIME_POLICY_VERSION
 
 
+@pytest.mark.skipif(
+    os.name == "nt",
+    reason="timestamped paths contain colons, which Windows does not allow",
+)
 def test_timestamped_resource_paths_match_body_and_metadata(tmp_path):
     root = tmp_path / "Vendor" / "Model" / "original"
     path = "/redfish/v1/Reports/Report-2025-04-01T12:00:00+05:30"
@@ -382,6 +389,10 @@ def test_timestamped_resource_paths_match_body_and_metadata(tmp_path):
     assert json.loads(copied.read_text())["@odata.id"] == public_path
 
 
+@pytest.mark.skipif(
+    os.name == "nt",
+    reason="timestamped paths contain colons, which Windows does not allow",
+)
 def test_time_policy_upgrade_reuses_shifted_resource_ids(tmp_path):
     root = tmp_path / "Vendor" / "Model" / "original"
     raw_path = "/redfish/v1/Reports/Report-2025-04-01T12:00:00+05:30"
@@ -532,7 +543,8 @@ def test_state_file_keeps_identifiers_for_the_next_run(tmp_path):
     )
     sanitize_mockups([root], state=state, log=lambda _m: None)
     assert "1234" not in (root / "later.json").read_text()
-    assert (state / "Vendor_Model.identifiers.json").stat().st_mode & 0o077 == 0
+    if os.name == "posix":
+        assert (state / "Vendor_Model.identifiers.json").stat().st_mode & 0o077 == 0
 
 
 def test_state_directory_inside_a_git_work_tree_is_refused(tmp_path, monkeypatch):
