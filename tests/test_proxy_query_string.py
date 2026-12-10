@@ -45,3 +45,18 @@ def test_query_string_does_not_affect_normalizer_lookup():
         is plain
     )
     assert not any("?" in k for k in proxy.objecttype_cache.d)
+
+
+def test_select_preserves_parent_object_for_nested_property():
+    body = {
+        "@odata.id": "/redfish/v1/Systems/1",
+        "Name": "Server 1",
+        "Status": {"Health": "OK", "State": "Enabled"},
+        "Model": "Example",
+    }
+
+    assert _apply_select(body, "/redfish/v1/Systems/1?$select=Name,Status/Health") == {
+        "@odata.id": "/redfish/v1/Systems/1",
+        "Name": "Server 1",
+        "Status": {"Health": "OK", "State": "Enabled"},
+    }
