@@ -1494,6 +1494,7 @@ dependencies = [
     { name = "pydantic" },
     { name = "pyyaml" },
     { name = "redfish" },
+    { name = "requests" },
 ]
 
 [package.optional-dependencies]
@@ -1514,6 +1515,7 @@ requires-dist = [
     { name = "pytest", marker = "extra == 'dev'", specifier = ">=8.0" },
     { name = "pyyaml" },
     { name = "redfish", specifier = ">=3.3.1" },
+    { name = "requests" },
     { name = "ruff", marker = "extra == 'dev'", specifier = ">=0.8" },
 ]
 provides-extras = ["dev"]

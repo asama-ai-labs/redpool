@@ -15,8 +15,15 @@ from typing import Any, Dict, Optional, Tuple
 from urllib.parse import ParseResult, parse_qs, urlparse
 
 import redfish
+import requests
 from pydantic import BaseModel
-from redfish.rest.v1 import HttpClient, InvalidCredentialsError, RestResponse
+from redfish.rest.v1 import (
+    HttpClient,
+    InvalidCredentialsError,
+    RestResponse,
+    RetriesExhaustedError,
+    ServerDownOrUnreachableError,
+)
 
 from normalizers._shared.redpool_oem import stamp_redpool_oem_types
 from normalizers.pci_class_code import normalize_pcie_function_class_code_inplace
@@ -143,6 +150,30 @@ def _record_error_response_metric(target: str, status_code: str) -> None:
     if code < 400:
         return
     metrics.observe_error_response(target, status_code)
+
+
+def _unreachable_status(exc: BaseException) -> Optional[int]:
+    """504 or 502 when *exc* means the BMC could not be reached, otherwise None.
+
+    The redfish library raises ``RetriesExhaustedError`` with no message; the
+    network error is its ``__cause__``.
+    """
+    if isinstance(exc, ServerDownOrUnreachableError):
+        return http.HTTPStatus.BAD_GATEWAY.value
+    cause = exc.__cause__ if isinstance(exc, RetriesExhaustedError) else exc
+    # Timeout first: requests.ConnectTimeout is also a ConnectionError.
+    if isinstance(cause, requests.Timeout):
+        return http.HTTPStatus.GATEWAY_TIMEOUT.value
+    if isinstance(cause, requests.ConnectionError):
+        return http.HTTPStatus.BAD_GATEWAY.value
+    return None
+
+
+def _describe_error(exc: BaseException) -> str:
+    """Exception type and message, plus its cause. ``str(exc)`` can be empty."""
+    if exc.__cause__ is None:
+        return repr(exc)
+    return f"{exc!r} caused by {exc.__cause__!r}"
 
 
 # Define resource type enum
@@ -347,8 +378,10 @@ class RedfishProxy:
         except BmcAuthError:
             raise
         except Exception as e:
-            self.logger.error(f"Error extracting metadata: {e}")
+            self.logger.error(f"Error extracting metadata: {_describe_error(e)}")
             self.logger.info(traceback.format_exc())
+            if _unreachable_status(e):
+                raise  # no answer at all is not "server metadata not found"
             return None
 
     @staticmethod
@@ -544,7 +577,9 @@ class RedfishProxy:
             session = getattr(client, "_session", None)
             if session:
                 session.close()
-            self.logger.error(f"Failed to create client for {base_url}: {e}")
+            self.logger.error(
+                f"Failed to create client for {base_url}: {_describe_error(e)}"
+            )
             self.logger.info(traceback.format_exc())
             with self._clients_lock:
                 current = self.redfish_clients.get(key)
@@ -1530,18 +1565,21 @@ class RedfishProxy:
             )
             return None, None, http.HTTPStatus.UNAUTHORIZED.value, "error", {}
         except Exception as e:
-            self.logger.error(f"Request failed for {path}: {e}")
+            self.logger.error(f"Request failed for {path}: {_describe_error(e)}")
             self.logger.info(traceback.format_exc())
+            status = (
+                _unreachable_status(e) or http.HTTPStatus.INTERNAL_SERVER_ERROR.value
+            )
             self._record_metrics(
                 vendor_label,
                 model_label,
                 metrics_target,
                 method,
-                "500",
+                str(status),
                 "error",
                 start,
             )
-            return None, None, http.HTTPStatus.INTERNAL_SERVER_ERROR.value, "error", {}
+            return None, None, status, "error", {}
 
     @staticmethod
     def _record_metrics(
