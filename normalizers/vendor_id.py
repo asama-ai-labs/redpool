@@ -63,6 +63,16 @@ _SERVER_VENDOR_ALIASES: dict[str, str] = {
     "intel": "Intel",
     "intel corporation": "Intel",
     "intel(r) corporation": "Intel",
+    "cisco": "Cisco",
+    "cisco systems": "Cisco",
+    "cisco systems, inc.": "Cisco",
+    "cisco ucs": "Cisco",
+    "asus": "ASUS",
+    "asus computer": "ASUS",
+    "asus tek": "ASUS",
+    "asustek": "ASUS",
+    "asustek computer": "ASUS",
+    "asustek computer inc.": "ASUS",
 }
 
 
@@ -128,10 +138,22 @@ _MODEL_MANUFACTURER_RULES: tuple[tuple[re.Pattern[str], str], ...] = (
         ),
         "Supermicro",
     ),
+    (
+        re.compile(r"^(Cisco|UCS|Fabric Interconnect)\b", re.IGNORECASE),
+        "Cisco",
+    ),
+    (
+        re.compile(r"^(ASUS|RS[0-9]|ESC[0-9]|GPU[0-9])\b", re.IGNORECASE),
+        "ASUS",
+    ),
 )
 
 
-MANUFACTURER_DISPLAY_NAMES: dict[str, str] = {"Dell": "Dell Inc."}
+MANUFACTURER_DISPLAY_NAMES: dict[str, str] = {
+    "Dell": "Dell Inc.",
+    "Cisco": "Cisco Systems, Inc.",
+    "ASUS": "ASUSTeK Computer Inc.",
+}
 
 
 def manufacturer_display_name(vendor: str) -> str:

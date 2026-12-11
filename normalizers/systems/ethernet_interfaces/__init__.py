@@ -10,6 +10,8 @@ from ...registry import (
     register_resource,
 )
 from .base import COLLECTION_MAPPING, BaseEthernetInterfaceNormalizer
+from .asus import ASUSSystemEthernetInterfaceNormalizer
+from .cisco import CiscoSystemEthernetInterfaceNormalizer
 from .dell import DellSystemEthernetInterfaceNormalizer
 from .hpe import (
     HPE_COLLECTION_MAPPING,
@@ -23,6 +25,10 @@ from .intel import (
 )
 
 register_base("Systems/EthernetInterfaces", BaseEthernetInterfaceNormalizer())
+_asus_eth = ASUSSystemEthernetInterfaceNormalizer()
+register_resource("Systems/EthernetInterfaces", "ASUS", _asus_eth)
+_cisco_eth = CiscoSystemEthernetInterfaceNormalizer()
+register_resource("Systems/EthernetInterfaces", "Cisco", _cisco_eth)
 _dell_eth = DellSystemEthernetInterfaceNormalizer()
 register_resource("Systems/EthernetInterfaces", "Dell", _dell_eth)
 register_resource(
