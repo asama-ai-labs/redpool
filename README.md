@@ -142,6 +142,8 @@ Normalizers are validated against the following models. The last column says whe
 | Lenovo     | ThinkSystem SR680a V3         | XCC R3X328A 9.10 (2025-09-08) (Redfish 1.22.0)   | no |
 | Supermicro | ARS-110M-NR (Ampere Altra)    | OpenBmc BMC 51.02.25.00 (Redfish 1.17.0)         | yes |
 | Supermicro | SYS-220TP-HTTR                | ASPEED BMC 01.02.34 (Redfish 1.9.0)              | yes |
+| Cisco      | UCS C240 M5 (example)         | CIMC 4.x (Redfish 1.x)                           | no |
+| ASUS       | RS500A-E11 (example)          | ASMB11-iKVM (Redfish 1.x)                        | no |
 
 
 ## Normalized Resources
@@ -304,6 +306,44 @@ uv run python scripts/fishymetrics_mock_test.py --model <Vendor>/<Model> --scrap
 ```
 
 Uses default ports 18889 (mock) and 10024 (fishymetrics).
+
+### Redpool proxy + mock integration test (full pipeline)
+
+To test the full pipeline — mock server → Redpool proxy → collector (fishymetrics or redfish-inventory-exporter) — and optionally compare to golden files:
+
+```bash
+# Build collectors once
+git submodule update --init third_party/fishymetrics
+make -C third_party/fishymetrics build
+git submodule update --init third_party/redfish-inventory-exporter
+cd third_party/redfish-inventory-exporter && mkdir -p build && go build -o build/redfish-inventory-exporter . && cd ../..
+
+# Test one model with fishymetrics through proxy, compare to golden
+uv run python scripts/redpool_mock_test.py --model Dell/PowerEdge_R740 --collector fishymetrics --compare-golden
+
+# Test with redfish-inventory-exporter through proxy
+uv run python scripts/redpool_mock_test.py --model Dell/PowerEdge_R740 --collector redfish-inventory-exporter --compare-golden
+
+# Test both collectors
+uv run python scripts/redpool_mock_test.py --model Dell/PowerEdge_R740 --collector both --compare-golden
+
+# Test all models with fishymetrics
+uv run python scripts/redpool_mock_test.py --collector fishymetrics
+```
+
+Uses default ports: mock=19889, proxy=19890, collector=19891.
+
+### Pytest integration tests
+
+Run the pytest integration tests (requires fixtures submodule):
+
+```bash
+# Run integration tests (skipped if fixtures not available)
+uv run pytest tests/integration/ -m integration -v
+
+# Run specific test
+uv run pytest tests/integration/test_redpool_proxy.py::test_redpool_proxy_normalizes_dell_poweredge_r740 -v
+```
 
 To see which responses the proxy passed through unnormalized, set `REDPOOL_RESPONSE_LOG` to a file path. The proxy then writes each response's path and `X-Redpool-Status` to it.
 

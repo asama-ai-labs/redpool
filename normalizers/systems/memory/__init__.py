@@ -5,12 +5,16 @@
 
 from ...registry import register_base, register_collection, register_resource
 from .base import COLLECTION_MAPPING, BaseMemoryNormalizer
+from .asus import ASUSMemoryNormalizer
+from .cisco import CiscoMemoryNormalizer
 from .dell_memory import DellMemoryNormalizer
 from .hpe_memory import HPEMemoryNormalizer
 from .intel import IntelMemoryNormalizer
 from .lenovo_memory import LenovoMemoryNormalizer
 
 register_base("Systems/Memory", BaseMemoryNormalizer())
+register_resource("Systems/Memory", "ASUS", ASUSMemoryNormalizer())
+register_resource("Systems/Memory", "Cisco", CiscoMemoryNormalizer())
 register_resource("Systems/Memory", "Dell", DellMemoryNormalizer())
 register_resource("Systems/Memory", "HPE", HPEMemoryNormalizer())
 register_resource("Systems/Memory", "Intel", IntelMemoryNormalizer())
