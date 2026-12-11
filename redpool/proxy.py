@@ -110,27 +110,72 @@ def _apply_collector_response_compat(body: Dict[str, Any]) -> None:
     normalize_pcie_function_class_code_inplace(body, enabled=cfg.ensure_gofish_compat)
 
 
-def _apply_select(body: Any, path: str) -> Any:
-    """Honor ``$select`` by keeping only the named top-level properties.
+def _select_tree(names: list[str]) -> dict[str, Any]:
+    """Build a tree representing selected OData property paths."""
+    tree: dict[str, Any] = {}
 
-    ``@odata.*`` annotations are always kept. A body with no ``$select`` (or a
-    non-dict body) is returned unchanged.
+    for name in names:
+        parts = [part.strip() for part in name.split("/") if part.strip()]
+        node = tree
+
+        for index, part in enumerate(parts):
+            if part in node and node[part] is None:
+                break
+
+            if index == len(parts) - 1:
+                node[part] = None
+            else:
+                child = node.setdefault(part, {})
+                if child is None:
+                    break
+                node = child
+
+    return tree
+
+
+def _project(body: Any, tree: dict[str, Any]) -> Any:
+    """Project a response onto selected properties, preserving OData annotations."""
+    if not isinstance(body, dict):
+        return body
+
+    result = {}
+
+    for key, value in body.items():
+        if key.startswith("@odata."):
+            result[key] = value
+        elif key in tree:
+            subtree = tree[key]
+            if subtree is None or not isinstance(value, dict):
+                result[key] = value
+            else:
+                result[key] = _project(value, subtree)
+
+    return result
+
+
+def _apply_select(body: Any, path: str) -> Any:
+    """Honor ``$select`` by projecting selected properties recursively.
+
+    ``@odata.*`` annotations are always kept at each object level.
+    A body with no ``$select`` (or a non-dict body) is returned unchanged.
     """
     if not isinstance(body, dict) or "?" not in path:
         return body
+
     query = parse_qs(urlparse(path).query, keep_blank_values=True)
     values = query.get("$select")
     if not values:
         return body
-    wanted = {
-        name.strip().split("/", 1)[0]
-        for value in values
-        for name in value.split(",")
-        if name.strip()
-    }
-    if not wanted:
+
+    names = [
+        name.strip() for value in values for name in value.split(",") if name.strip()
+    ]
+    tree = _select_tree(names)
+
+    if not tree:
         return body
-    return {k: v for k, v in body.items() if k in wanted or k.startswith("@odata.")}
+
+    return _project(body, tree)
 
 
 def _strip_redfish_v1_prefix(parts: list[str]) -> list[str]:

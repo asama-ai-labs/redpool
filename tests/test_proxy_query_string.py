@@ -47,16 +47,64 @@ def test_query_string_does_not_affect_normalizer_lookup():
     assert not any("?" in k for k in proxy.objecttype_cache.d)
 
 
-def test_select_preserves_parent_object_for_nested_property():
+def test_select_filters_nested_properties_and_preserves_annotations():
     body = {
         "@odata.id": "/redfish/v1/Systems/1",
         "Name": "Server 1",
-        "Status": {"Health": "OK", "State": "Enabled"},
+        "Status": {
+            "@odata.type": "#Status.v1_0_0.Status",
+            "Health": "OK",
+            "State": "Enabled",
+        },
         "Model": "Example",
     }
 
     assert _apply_select(body, "/redfish/v1/Systems/1?$select=Name,Status/Health") == {
         "@odata.id": "/redfish/v1/Systems/1",
         "Name": "Server 1",
+        "Status": {
+            "@odata.type": "#Status.v1_0_0.Status",
+            "Health": "OK",
+        },
+    }
+
+
+def test_select_parent_property_keeps_all_nested_properties():
+    body = {
         "Status": {"Health": "OK", "State": "Enabled"},
     }
+
+    assert (
+        _apply_select(body, "/redfish/v1/Systems/1?$select=Status,Status/Health")
+        == body
+    )
+
+    assert (
+        _apply_select(body, "/redfish/v1/Systems/1?$select=Status/Health,Status")
+        == body
+    )
+
+
+def test_select_missing_nested_property_does_not_fabricate_it():
+    body = {
+        "@odata.id": "/redfish/v1/Systems/1",
+        "Status": {
+            "@odata.type": "#Status.v1_0_0.Status",
+            "State": "Enabled",
+        },
+    }
+
+    assert _apply_select(body, "/redfish/v1/Systems/1?$select=Status/Health") == {
+        "@odata.id": "/redfish/v1/Systems/1",
+        "Status": {
+            "@odata.type": "#Status.v1_0_0.Status",
+        },
+    }
+
+
+def test_select_nested_path_keeps_non_dict_parent_value():
+    body = {
+        "Members": [{"Name": "One"}, {"Name": "Two"}],
+    }
+
+    assert _apply_select(body, "/redfish/v1/Systems/1?$select=Members/Name") == body
