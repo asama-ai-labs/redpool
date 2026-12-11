@@ -34,6 +34,16 @@ from normalizers.vendor_id import canonical_server_vendor
         ("Super Micro Computer, Inc.", "Supermicro"),
         ("Intel", "Intel"),
         ("Intel Corporation", "Intel"),
+        ("Cisco", "Cisco"),
+        ("Cisco Systems", "Cisco"),
+        ("Cisco Systems, Inc.", "Cisco"),
+        ("Cisco UCS", "Cisco"),
+        ("ASUS", "ASUS"),
+        ("ASUS Computer", "ASUS"),
+        ("ASUS Tek", "ASUS"),
+        ("ASUSTeK", "ASUS"),
+        ("ASUSTeK Computer", "ASUS"),
+        ("ASUSTeK Computer Inc.", "ASUS"),
         ("Acme", "Acme"),
         ("", ""),
         (None, ""),
@@ -55,6 +65,20 @@ def test_intel_corporation_reaches_the_intel_normalizer():
     entry = get_resource_entry("Systems/Processors")
     assert entry is not None
     assert entry.for_vendor("Intel Corporation") is entry.vendors["Intel"]
+
+
+def test_cisco_systems_reaches_the_cisco_normalizer():
+    # ServiceRoot.Vendor is "Cisco Systems"; the normalizers register as "Cisco".
+    entry = get_resource_entry("Systems/Processors")
+    assert entry is not None
+    assert entry.for_vendor("Cisco Systems") is entry.vendors["Cisco"]
+
+
+def test_asus_tek_reaches_the_asus_normalizer():
+    # ServiceRoot.Vendor is "ASUSTeK Computer Inc."; the normalizers register as "ASUS".
+    entry = get_resource_entry("Systems/Processors")
+    assert entry is not None
+    assert entry.for_vendor("ASUSTeK Computer Inc.") is entry.vendors["ASUS"]
 
 
 def test_hpe_oem_key_fallback_reaches_the_hpe_normalizer():
