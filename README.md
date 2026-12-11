@@ -33,7 +33,7 @@ Git submodules for the collectors and exporters (`redfish-inventory-exporter`, `
 
 ```bash
 # Install dependencies
-uv sync
+uv sync --all-packages --all-extras
 
 # Single process: mitmdump + redpool on port 7000
 uv run redpool-proxy -p 7000

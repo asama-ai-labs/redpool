@@ -121,10 +121,10 @@ def test_hp_vendor_gets_hpe_memory_mapping() -> None:
 
 def test_base_memory_has_no_vendor_branches() -> None:
     root = Path(__file__).resolve().parent.parent / "normalizers/systems/memory"
-    loc = (root / "memory_location.py").read_text().lower()
+    loc = (root / "memory_location.py").read_text(encoding="utf-8").lower()
     for vendor in ("supermicro", "hpe", "lenovo", "dell", "intel"):
         assert vendor not in loc
     for name in ("base.py", "memory_location.py"):
-        tree = ast.parse((root / name).read_text())
+        tree = ast.parse((root / name).read_text(encoding="utf-8"))
         attrs = {n.attr for n in ast.walk(tree) if isinstance(n, ast.Attribute)}
         assert "vendor" not in attrs, name

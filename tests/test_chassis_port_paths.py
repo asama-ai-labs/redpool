@@ -47,7 +47,7 @@ def test_port_documents_are_port_and_networkport_documents_are_networkport():
         if i + 2 != len(parts) - 1:
             continue
         collection = parts[i]
-        body = json.loads(f.read_text())
+        body = json.loads(f.read_text(encoding="utf-8"))
         otype = body.get("@odata.type") or ""
         checked += 1
         if collection == "Ports":
@@ -61,7 +61,7 @@ def test_networkports_links_are_only_to_collections_the_bmc_has():
     """Redpool never invents a NetworkPorts link; Ports links may be served by a rewrite."""
     checked = 0
     for f in _normalized_files():
-        body = json.loads(f.read_text())
+        body = json.loads(f.read_text(encoding="utf-8"))
         if not (body.get("@odata.type") or "").startswith("#NetworkAdapter."):
             continue
         checked += 1
