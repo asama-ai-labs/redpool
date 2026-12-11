@@ -14,7 +14,6 @@ All notable changes to Redpool are recorded here. The format follows [Keep a Cha
 - Power supply normalization now keeps a zero-watt `LastPowerOutputWatts` reading instead of reporting it as missing.
 - The `redpool` and `redfish-snapshot` packages now carry version `1.0.0`. The 1.0.0 release still declared `0.1.0` and `0.1.1`, so the built wheels and the `version` label of `redpool_build_info` reported the wrong version. The label now comes from the installed package metadata.
 - A BMC whose service root reports `"Vendor": null` (allowed by the DMTF schema) no longer answers `404` to every request. The vendor now falls back to the `Oem` key when `Vendor` is null or empty.
-
 - `$select` now preserves a parent object when a nested property is selected (for example, `Status/Health`), instead of dropping the entire object.
 
 ## [1.0.0] - 2026-11-25
