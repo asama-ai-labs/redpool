@@ -23,6 +23,18 @@ cd redpool
 uv sync --all-packages --all-extras
 ```
 
+### Windows
+
+Use WSL 2 (Ubuntu) and clone into your Linux home directory, for example
+`~/redpool`. A native Windows checkout of the
+
+`fixtures` submodule fails: some fixture directory names contain `:`
+(Dell resource IDs such as `Enclosure.Internal.0-1:RAID.Slot.6-1`), and
+Windows cannot create them. Some fixture paths also reach 267 characters
+before your clone location is added, which is over the Windows 260-character
+limit.
+
+
 Use `--all-packages --all-extras`. A plain `uv sync --extra dev` removes the `redfish-snapshot` workspace member, and its tests then fail to collect.
 
 The submodules are `fixtures` (the test corpus, see "Fixtures" below), `third_party/redfish-inventory-exporter`, `third_party/fishymetrics` and `third_party/Redfish-Mockup-Server`. See [docs/THIRD_PARTY.md](docs/THIRD_PARTY.md).
