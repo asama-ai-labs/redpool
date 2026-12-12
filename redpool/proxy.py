@@ -113,8 +113,13 @@ def _apply_collector_response_compat(body: Dict[str, Any]) -> None:
 def _apply_select(body: Any, path: str) -> Any:
     """Honor ``$select`` by keeping only the named top-level properties.
 
-    ``@odata.*`` annotations are always kept. A body with no ``$select`` (or a
-    non-dict body) is returned unchanged.
+    ``@odata.*`` annotations are always kept. A ``$select`` value may name a
+    property path (``Status/Health``); only its first segment names a top-level
+    property, so that whole property is kept. Returning the full property rather
+    than the requested sub-selection is allowed by the Redfish/OData rule that a
+    service may return more than ``$select`` asked for; dropping a selected
+    property is not. A body with no ``$select`` (or a non-dict body) is returned
+    unchanged.
     """
     if not isinstance(body, dict) or "?" not in path:
         return body
@@ -122,7 +127,12 @@ def _apply_select(body: Any, path: str) -> Any:
     values = query.get("$select")
     if not values:
         return body
-    wanted = {name.strip() for v in values for name in v.split(",") if name.strip()}
+    wanted = {
+        name.split("/", 1)[0].strip()
+        for v in values
+        for name in v.split(",")
+        if name.strip()
+    }
     if not wanted:
         return body
     return {k: v for k, v in body.items() if k in wanted or k.startswith("@odata.")}

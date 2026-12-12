@@ -19,6 +19,34 @@ def test_no_select_is_unchanged():
     assert _apply_select(body, "/redfish/v1/Systems?$top=2") == body
 
 
+def test_select_property_path_keeps_top_level_property():
+    # $select=Status/Health selects a sub-property; the whole Status object must
+    # survive, not be dropped. (Returning more than asked is allowed.)
+    body = {
+        "@odata.id": "/x",
+        "Name": "n",
+        "Status": {"State": "Enabled", "Health": "OK"},
+    }
+    assert _apply_select(body, "/redfish/v1/Systems/1?$select=Status/Health") == {
+        "@odata.id": "/x",
+        "Status": {"State": "Enabled", "Health": "OK"},
+    }
+
+
+def test_select_mixes_plain_and_path_properties():
+    body = {
+        "@odata.id": "/x",
+        "Name": "n",
+        "Id": "1",
+        "Status": {"State": "Enabled", "Health": "OK"},
+    }
+    assert _apply_select(body, "/redfish/v1/Systems/1?$select=Name,Status/Health") == {
+        "@odata.id": "/x",
+        "Name": "n",
+        "Status": {"State": "Enabled", "Health": "OK"},
+    }
+
+
 def test_query_string_does_not_affect_normalizer_lookup():
     class Client:
         def get_base_url(self):
