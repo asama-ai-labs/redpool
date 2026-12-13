@@ -4,11 +4,6 @@ All notable changes to Redpool are recorded here. The format follows [Keep a Cha
 
 ## [Unreleased]
 
-### Added
-- Add Cisco and ASUS vendor support with 31 normalizers covering all major resource types (Processor, ComputerSystem, Memory, Storage, EthernetInterfaces, NetworkInterfaces, PCIeDevices, SecureBoot, Bios, BootOptions, Power, Thermal, Fans, Drives, NetworkAdapters, LogEntries)
-- Add integration tests with mockup server (`scripts/redpool_mock_test.py`, `tests/integration/test_redpool_proxy.py`)
-- 20 new unit tests for Cisco/ASUS vendor normalization
-
 ### Changed
 - An unreachable BMC now answers `502 Bad Gateway`...
 
