@@ -177,6 +177,20 @@ def _describe_error(exc: BaseException) -> str:
     return f"{exc!r} caused by {exc.__cause__!r}"
 
 
+def _vendor_from_service_root(data: Dict[str, Any]) -> str:
+    """ServiceRoot ``Vendor``, else the first ``Oem`` key, else ``unknown``.
+
+    ``Vendor`` is optional and nullable in the DMTF schema.
+    """
+    vendor = data.get("Vendor")
+    if isinstance(vendor, str) and vendor.strip():
+        return vendor
+    oem = data.get("Oem")
+    if isinstance(oem, dict) and oem:
+        return str(next(iter(oem)))
+    return "unknown"
+
+
 # Define resource type enum
 class ResourceType(str, Enum):
     ROOT = "root"
@@ -345,14 +359,9 @@ class RedfishProxy:
                 self.logger.warning("Service root response has no body")
                 return None
 
-            vendor: str = "unknown"
-            if "Vendor" in data:
-                vendor = data["Vendor"]
-            else:
-                try:
-                    vendor = next(iter(data.get("Oem", {}).keys()))
-                except StopIteration:
-                    self.logger.warning("Could not determine vendor from Oem object")
+            vendor = _vendor_from_service_root(data)
+            if vendor == "unknown":
+                self.logger.warning("Could not determine vendor from service root")
 
             # Prefer ServiceRoot.Product (public on /redfish/v1/) over Systems,
             # which often requires a session. Dell's Product is the iDRAC name,
@@ -1300,23 +1309,18 @@ class RedfishProxy:
                     )
                 )
                 if isinstance(response_body, dict):
-                    vendor = response_body.get("Vendor")
-                    if not vendor:
-                        try:
-                            vendor = next(iter(response_body.get("Oem", {}).keys()))
-                        except StopIteration:
-                            vendor = "unknown"
+                    vendor = _vendor_from_service_root(response_body)
                     product = response_body.get("Product")
                     model = (
                         product.strip()
                         if isinstance(product, str) and product.strip()
                         else "unknown"
                     )
-                    if server_metadata is None and vendor:
+                    if server_metadata is None:
                         parsed = urlparse(base_url)
                         server_metadata = ServerMetadata(
                             hostname=parsed.hostname or "",
-                            vendor=str(vendor),
+                            vendor=vendor,
                             model=model,
                         )
                         # Do not pin a generic iDRAC Product. The next authenticated

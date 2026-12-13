@@ -13,6 +13,7 @@ All notable changes to Redpool are recorded here. The format follows [Keep a Cha
 - A GET served through a vendor request rewrite (HPE `Systems/{id}/Storage` and `Systems/{id}/PCIeDevices`, HPE and Lenovo `NetworkAdapters/{id}/Ports`, Dell ports and storage controllers) now matches its rule when the URL has a query string, honors `$select`, passes through upstream headers such as `ETag` and `Retry-After`, and logs and counts a normalizer failure in `redpool_normalization_errors_total` instead of hiding it. Before, `Systems/1/Storage?$select=Members` on HPE skipped the SmartStorage rewrite and returned no controllers. The query is no longer sent to the BMC on the rewritten path.
 - Power supply normalization now keeps a zero-watt `LastPowerOutputWatts` reading instead of reporting it as missing.
 - The `redpool` and `redfish-snapshot` packages now carry version `1.0.0`. The 1.0.0 release still declared `0.1.0` and `0.1.1`, so the built wheels and the `version` label of `redpool_build_info` reported the wrong version. The label now comes from the installed package metadata.
+- A BMC whose service root reports `"Vendor": null` (allowed by the DMTF schema) no longer answers `404` to every request. The vendor now falls back to the `Oem` key when `Vendor` is null or empty.
 
 ## [1.0.0] - 2026-11-25
 
