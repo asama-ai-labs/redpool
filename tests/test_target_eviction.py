@@ -58,6 +58,73 @@ class TestTargetEviction(unittest.TestCase):
             release.set()
             t.join()
 
+    def test_a_waiting_request_prevents_target_eviction(self) -> None:
+        proxy = RedfishProxy(max_targets=2)
+        url = _url(0)
+
+        original_lock = proxy._bmc_io_lock(url)
+        original_lock.acquire()
+
+        reserved = threading.Event()
+        acquired = threading.Event()
+        finished = threading.Event()
+
+        original_evict = proxy._evict_idle_targets
+
+        def observe_eviction(*, keep: str) -> list:
+            result = original_evict(keep=keep)
+            if keep == url:
+                reserved.set()
+            return result
+
+        def waiter() -> None:
+            try:
+                with proxy._bmc_io_lock_context(url):
+                    acquired.set()
+            finally:
+                finished.set()
+
+        thread = None
+        lock_released = False
+
+        try:
+            with mock.patch.object(
+                proxy,
+                "_evict_idle_targets",
+                side_effect=observe_eviction,
+            ):
+                thread = threading.Thread(target=waiter)
+                thread.start()
+
+                # Wait until the request has registered its reservation.
+                self.assertTrue(reserved.wait(5))
+
+                # Exceed the target cap while the request waits.
+                proxy._bmc_io_lock(_url(1))
+                proxy._bmc_io_lock(_url(2))
+
+                # The original lock must still be registered.
+                self.assertIn(url, proxy._bmc_io_locks)
+                self.assertIs(proxy._bmc_io_locks[url], original_lock)
+
+                # The waiting request must not have acquired the lock yet.
+                self.assertFalse(acquired.is_set())
+
+            original_lock.release()
+            lock_released = True
+
+            self.assertTrue(finished.wait(5))
+            self.assertTrue(acquired.is_set())
+            thread.join(timeout=5)
+            self.assertFalse(thread.is_alive())
+
+        finally:
+            if not lock_released:
+                original_lock.release()
+
+            if thread is not None:
+                thread.join(timeout=5)
+
     def test_clients_are_closed_and_the_gauge_drops(self) -> None:
         proxy = RedfishProxy(max_targets=3)
         clients = {}

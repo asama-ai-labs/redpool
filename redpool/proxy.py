@@ -1,6 +1,7 @@
 # SPDX-License-Identifier: Apache-2.0
 # Copyright 2026 Asama Inc.
 
+from contextlib import contextmanager
 import base64
 import hashlib
 import hmac
@@ -13,7 +14,7 @@ import threading
 import time
 import traceback
 from enum import Enum
-from typing import Any, Dict, Optional, Tuple
+from typing import Any, Dict, Iterator, Optional, Tuple
 from urllib.parse import ParseResult, parse_qs, urlparse
 
 import redfish
@@ -286,6 +287,9 @@ class RedfishProxy:
         """Initialize the Redfish proxy"""
         self._max_targets = max_targets if max_targets is not None else cfg.max_targets
         self._target_last_used: Dict[str, float] = {}
+        # Number of requests that have reserved each BMC lock,
+        # including requests waiting to acquire it.
+        self._target_lock_users: Dict[str, int] = {}
         self.logger = logging.getLogger("redpool.proxy")
         self.logger.debug("RedfishProxy initialized")
         if cfg.tls_verify:
@@ -337,14 +341,41 @@ class RedfishProxy:
             client.close()
         return lock
 
-    def _evict_idle_targets(self, keep: str) -> list:
-        """Drop the least recently used targets once more than ``max_targets`` are tracked.
+    @contextmanager
+    def _bmc_io_lock_context(self, base_url: str) -> Iterator[None]:
+        """Reserve and acquire the per-BMC lock safely against target eviction."""
+        with self._bmc_io_locks_guard:
+            lock = self._bmc_io_locks.get(base_url)
+            if lock is None:
+                lock = threading.RLock()
+                self._bmc_io_locks[base_url] = lock
 
-        Caller holds ``_bmc_io_locks_guard``. A target whose lock is held (a request
-        is in flight) is skipped. Returns the clients to close; the caller closes
-        them outside the guard. ``keep`` is the target being requested now.
-        A thread that already fetched an evicted lock can briefly overlap with a
-        new thread on the same cold BMC; that only happens past the cap.
+            self._target_last_used[base_url] = time.monotonic()
+            self._target_lock_users[base_url] = (
+                self._target_lock_users.get(base_url, 0) + 1
+            )
+            evicted = self._evict_idle_targets(keep=base_url)
+
+        try:
+            for client in evicted:
+                client.close()
+
+            with lock:
+                yield
+        finally:
+            with self._bmc_io_locks_guard:
+                users = self._target_lock_users.get(base_url, 0)
+                if users <= 1:
+                    self._target_lock_users.pop(base_url, None)
+                else:
+                    self._target_lock_users[base_url] = users - 1
+
+    def _evict_idle_targets(self, keep: str) -> list:
+        """Drop least recently used idle targets when over the target limit.
+
+        Caller holds ``_bmc_io_locks_guard``. Targets with active requests or
+        waiting requests are skipped. Returns clients to close outside the guard.
+        ``keep`` is the target currently being requested.
         """
         if len(self._bmc_io_locks) <= self._max_targets:
             return []
@@ -357,6 +388,10 @@ class RedfishProxy:
         for url in stale:
             if len(self._bmc_io_locks) <= goal:
                 break
+            # Do not evict a target with requests waiting for or holding its lock.
+            if self._target_lock_users.get(url, 0) > 0:
+                continue
+
             lock = self._bmc_io_locks[url]
             if not lock.acquire(blocking=False):
                 continue
@@ -1260,7 +1295,7 @@ class RedfishProxy:
         metrics_target = _metrics_target_host(base_url)
         path = path.rstrip("/") or path
 
-        with self._bmc_io_lock(base_url):
+        with self._bmc_io_lock_context(base_url):
             result = self._proxy_request_locked(
                 path=path,
                 method=method,
