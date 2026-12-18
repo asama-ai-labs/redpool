@@ -4,6 +4,9 @@
 # Build the image on every pull request. Push it to GHCR when a v* tag is created:
 #   ghcr.io/<owner>/redpool:<version>
 # A tag with a pre-release suffix (v1.2.0-rc1) is not tagged "latest".
+# After the images are pushed and signed, a draft GitHub Release is created for the tag with the
+# CHANGELOG section, each image's digest, and the cosign verify commands. A maintainer reviews
+# the draft and publishes it.
 
 name: Docker publish
 
@@ -227,4 +230,140 @@ jobs:
             echo "| **Release type** | \`${RELEASE_TYPE}\` |"
             echo "| **Image** | \`${IMAGE}@${DIGEST}\` |"
             echo "| **Git commit** | \`${GITHUB_SHA}\` |"
+          } >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Record the image digest
+        # The release job reads one file per image. A matrix job cannot hand a separate output
+        # per leg to a later job.
+        env:
+          DIGEST: ${{ steps.build.outputs.digest }}
+        run: |
+          mkdir -p digests
+          printf '%s\n' "$DIGEST" > "digests/${{ matrix.image_name }}.digest"
+
+      - name: Upload the image digest
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: digest-${{ matrix.image_name }}
+          path: digests/${{ matrix.image_name }}.digest
+          if-no-files-found: error
+          retention-days: 7
+
+  release:
+    name: Draft GitHub release
+    if: github.event_name == 'push' && github.ref_type == 'tag'
+    needs: publish
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: write # create and edit the release
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Download the image digests
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          pattern: digest-*
+          merge-multiple: true
+          path: digests
+
+      - name: Create or update the draft release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GH_REPO: ${{ github.repository }}
+          TAG_NAME: ${{ github.ref_name }}
+          REF: ${{ github.ref }}
+          OWNER: ${{ github.repository_owner }}
+        shell: bash
+        run: |
+          set -euo pipefail
+
+          version="${TAG_NAME#v}"
+          image_base="ghcr.io/${OWNER,,}"
+          identity="https://github.com/${GH_REPO}/.github/workflows/docker-publish.yml@${REF}"
+
+          # A tag with a suffix (v1.2.0-rc1) is a pre-release, like the "latest" rule in publish.
+          if [[ "$version" == *-* ]]; then
+            prerelease=true
+          else
+            prerelease=false
+          fi
+
+          # Never touch a release that a maintainer has already published. A re-run rebuilds
+          # the images, so its digests may differ from the ones that release names.
+          existing=$(gh release list --limit 100 --json tagName,isDraft \
+            --jq '.[] | select(.tagName == env.TAG_NAME) | if .isDraft then "draft" else "published" end' \
+            | sort | head -n 1)
+          if [[ "$existing" == "published" ]]; then
+            echo "::warning::Release ${TAG_NAME} is already published; leaving it unchanged."
+            exit 0
+          fi
+
+          # The "## [X.Y.Z]" section of CHANGELOG.md, up to the next "## [" heading.
+          changelog=$(awk -v v="$version" '
+            /^## \[/ {
+              if (found) exit
+              if (index($0, "## [" v "]") == 1) { found = 1; next }
+            }
+            found { print }
+          ' CHANGELOG.md)
+          if [[ -z "${changelog//[[:space:]]/}" ]]; then
+            echo "::warning::CHANGELOG.md has no section for ${version}; the draft has a placeholder."
+            changelog="_TODO: CHANGELOG.md has no \`## [${version}]\` section. Write the release notes here._"
+          fi
+
+          shopt -s nullglob
+          digest_files=(digests/*.digest)
+          if (( ${#digest_files[@]} == 0 )); then
+            echo "::error::No image digests were uploaded by the publish job"
+            exit 1
+          fi
+
+          {
+            printf '%s\n\n' "$changelog"
+            echo "## Container images"
+            echo
+            echo "Every image is signed with keyless cosign by this repository's release workflow."
+            echo
+            for file in "${digest_files[@]}"; do
+              image=$(basename "$file" .digest)
+              digest=$(<"$file")
+              if [[ ! "$digest" =~ ^sha256:[a-f0-9]{64}$ ]]; then
+                echo "::error::Invalid digest for ${image}: ${digest}" >&2
+                exit 1
+              fi
+              echo "- \`${image_base}/${image}:${version}@${digest}\`"
+            done
+            echo
+            echo "## Verify the signatures"
+            echo
+            echo '```bash'
+            first=true
+            for file in "${digest_files[@]}"; do
+              image=$(basename "$file" .digest)
+              digest=$(<"$file")
+              [[ "$first" == true ]] || echo
+              first=false
+              echo "cosign verify ${image_base}/${image}@${digest} \\"
+              echo "  --certificate-identity \"${identity}\" \\"
+              echo "  --certificate-oidc-issuer https://token.actions.githubusercontent.com"
+            done
+            echo '```'
+          } > release-notes.md
+
+          if [[ "$existing" == "draft" ]]; then
+            gh release edit "$TAG_NAME" --notes-file release-notes.md --prerelease="$prerelease"
+          else
+            args=(--draft --verify-tag --title "$TAG_NAME" --notes-file release-notes.md)
+            [[ "$prerelease" == true ]] && args+=(--prerelease)
+            gh release create "$TAG_NAME" "${args[@]}"
+          fi
+
+          {
+            echo "### Draft release: ${TAG_NAME}"
+            echo
+            cat release-notes.md
           } >> "$GITHUB_STEP_SUMMARY"

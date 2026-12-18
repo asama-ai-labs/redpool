@@ -50,7 +50,25 @@ Push the commit and the tag only after the build succeeds.
 
 Pushing a `v*` tag runs [.github/workflows/docker-publish.yml](../.github/workflows/docker-publish.yml). It lints, type-checks, tests and validates schemas, then pushes `ghcr.io/<owner>/redpool:<version>` and `ghcr.io/<owner>/redfish-snapshot:<version>` using the workflow's `GITHUB_TOKEN`. A tag without a pre-release suffix also moves `latest`. A tag with a suffix (`v1.2.0-rc1`) does not. A pull request that touches the image inputs builds both images without pushing them.
 
-The workflow does not publish the wheels or create the GitHub release. The maintainers do both from the changelog entry.
+The workflow does not publish the wheels. The maintainers do that.
+
+### The draft GitHub release
+
+When both images are pushed and signed, the same workflow creates a **draft** GitHub release for the tag. A tag with a pre-release suffix (`v1.2.0-rc1`) creates a pre-release. The draft holds:
+
+- The `## [X.Y.Z]` section of `CHANGELOG.md`. If that heading is missing, the draft has a placeholder and the job prints a warning.
+- Each image by tag and digest, for example `ghcr.io/<owner>/redpool:1.2.3@sha256:…`.
+- A `cosign verify` command for each image, pinned to this workflow's identity at the tag.
+
+The steps are:
+
+1. Push the tag.
+2. Wait for the `Docker publish` run to finish. The `Draft GitHub release` job is the last one.
+3. Open the draft under Releases. Check the notes, and check that the digests match the ones in the `publish` job summaries. Edit the notes if needed.
+4. Run one of the `cosign verify` commands from a machine that can read the image.
+5. Publish the draft.
+
+If you re-run the workflow for a tag whose draft is still open, the job replaces the draft's notes, so edit them after the last re-run. A release that is already published is never changed. A re-run rebuilds the images, and their digests may differ from the ones the release names.
 
 ## After the release
 
