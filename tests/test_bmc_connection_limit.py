@@ -32,12 +32,13 @@ class TestBmcConnectionLimit(unittest.TestCase):
 
     def test_bmc_io_lock_stable_per_url(self) -> None:
         proxy = RedfishProxy()
-        a = proxy._bmc_io_lock("https://bmc-a")
-        b = proxy._bmc_io_lock("https://bmc-a")
-        c = proxy._bmc_io_lock("https://bmc-b")
-        self.assertIs(a, b)
-        self.assertIsNot(a, c)
-        self.assertIsInstance(a, type(threading.RLock()))
+
+        with proxy._bmc_io_lock("https://bmc-a") as a:
+            with proxy._bmc_io_lock("https://bmc-a") as b:
+                with proxy._bmc_io_lock("https://bmc-b") as c:
+                    self.assertIs(a, b)
+                    self.assertIsNot(a, c)
+                    self.assertIsInstance(a, type(threading.RLock()))
 
     def test_limit_session_mounts_pool_maxsize_one(self) -> None:
         session = MagicMock()

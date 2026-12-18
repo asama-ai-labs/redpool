@@ -304,6 +304,62 @@ def _raise_if_unauthorized(response: Optional[RestResponse], path: str) -> None:
         raise BmcAuthError(f"BMC returned {status} for {path}")
 
 
+class _BmcIOLockLease:
+    """A reservation for a per-BMC I/O lock."""
+
+    def __init__(
+        self,
+        proxy: "RedfishProxy",
+        base_url: str,
+        lock: threading.RLock,
+    ) -> None:
+        self._proxy = proxy
+        self._base_url = base_url
+        self._lock = lock
+        self._entered = False
+        self._used = False
+        self._reservation_released = False
+
+    def _release_reservation(self) -> None:
+        """Release this lease's reservation exactly once."""
+        if self._reservation_released:
+            return
+
+        with self._proxy._bmc_io_locks_guard:
+            reservations = self._proxy._bmc_io_lock_reservations
+            remaining = reservations[self._base_url] - 1
+
+            if remaining == 0:
+                del reservations[self._base_url]
+            else:
+                reservations[self._base_url] = remaining
+
+            self._reservation_released = True
+
+    def __enter__(self) -> threading.RLock:
+        if self._used:
+            raise RuntimeError("BMC I/O lock lease can only be used once")
+
+        # A failed acquisition must not leave a reservation behind.
+        self._used = True
+        try:
+            self._lock.acquire()
+        except BaseException:
+            self._release_reservation()
+            raise
+
+        self._entered = True
+        return self._lock
+
+    def __exit__(self, exc_type, exc_value, traceback) -> None:
+        if not self._entered:
+            return
+
+        self._lock.release()
+        self._entered = False
+        self._release_reservation()
+
+
 class RedfishProxy:
     def __init__(self, max_targets=None):
         """Initialize the Redfish proxy"""
@@ -333,6 +389,7 @@ class RedfishProxy:
         # Serialize all upstream I/O per BMC (RLock: nested proxy_request / prefetch OK).
         self._bmc_io_locks: Dict[str, threading.RLock] = {}
         self._bmc_io_locks_guard = threading.Lock()
+        self._bmc_io_lock_reservations: Dict[str, int] = {}
 
         self.metadata_cache = InMemoryCache(
             ttl_seconds=cfg.metadata_ttl, name="metadata"
@@ -347,27 +404,53 @@ class RedfishProxy:
             ttl_seconds=cfg.response_ttl, name="response"
         )
 
-    def _bmc_io_lock(self, base_url: str) -> threading.RLock:
-        """Return the re-entrant I/O lock for *base_url* (one lock per BMC)."""
+    def _bmc_io_lock(self, base_url: str) -> _BmcIOLockLease:
+        """Reserve and return the re-entrant I/O lock for *base_url*."""
         with self._bmc_io_locks_guard:
             lock = self._bmc_io_locks.get(base_url)
             if lock is None:
                 lock = threading.RLock()
                 self._bmc_io_locks[base_url] = lock
+
             self._target_last_used[base_url] = time.monotonic()
-            evicted = self._evict_idle_targets(keep=base_url)
-        for client in evicted:
-            client.close()
-        return lock
+
+            lease = _BmcIOLockLease(self, base_url, lock)
+
+            self._bmc_io_lock_reservations[base_url] = (
+                self._bmc_io_lock_reservations.get(base_url, 0) + 1
+            )
+
+            try:
+                evicted = self._evict_idle_targets(keep=base_url)
+            except BaseException:
+                # Roll back the reservation because no lease will be returned.
+                reservations = self._bmc_io_lock_reservations
+                remaining = reservations[base_url] - 1
+
+                if remaining == 0:
+                    del reservations[base_url]
+                else:
+                    reservations[base_url] = remaining
+
+                raise
+
+        try:
+            for client in evicted:
+                client.close()
+        except BaseException:
+            # The lease cannot be returned, so release its reservation.
+            lease._release_reservation()
+            raise
+
+        return lease
 
     def _evict_idle_targets(self, keep: str) -> list:
         """Drop the least recently used targets once more than ``max_targets`` are tracked.
 
-        Caller holds ``_bmc_io_locks_guard``. A target whose lock is held (a request
-        is in flight) is skipped. Returns the clients to close; the caller closes
-        them outside the guard. ``keep`` is the target being requested now.
-        A thread that already fetched an evicted lock can briefly overlap with a
-        new thread on the same cold BMC; that only happens past the cap.
+        Caller holds ``_bmc_io_locks_guard``. Targets with outstanding lock
+        reservations or a currently held lock are skipped. Returns the clients
+        to close; the caller closes them outside the guard. ``keep`` is the
+        target being requested now.
         """
         if len(self._bmc_io_locks) <= self._max_targets:
             return []
@@ -380,6 +463,9 @@ class RedfishProxy:
         for url in stale:
             if len(self._bmc_io_locks) <= goal:
                 break
+            if self._bmc_io_lock_reservations.get(url, 0) > 0:
+                continue
+
             lock = self._bmc_io_locks[url]
             if not lock.acquire(blocking=False):
                 continue
