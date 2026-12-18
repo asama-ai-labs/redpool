@@ -727,9 +727,16 @@ def hpe_pcidevice_groups(
             return {}, False
         by_key: dict[tuple, list[tuple[str, int | None]]] = defaultdict(list)
         for dev_id in ids:
-            dev = redfish_get_json(client, f"{collection_path}/{dev_id}")
+            try:
+                dev = redfish_get_json(client, f"{collection_path}/{dev_id}")
+            except Exception:
+                dev = {}
             if not dev or str(dev.get("Id", dev_id)) != dev_id:
-                return {}, False
+                # Retain the advertised device and keep other cards usable.
+                # The system cannot report a total until every row is known.
+                complete = False
+                out[dev_id] = []
+                continue
             key = _physical_device_key(dev)
             fn = _first_int(dev.get("FunctionNumber"))
             by_key[key].append((dev_id, fn))

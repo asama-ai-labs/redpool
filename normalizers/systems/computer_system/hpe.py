@@ -248,7 +248,9 @@ def expand_system_response_hpe(
             "PCIeDevices" in system and system["PCIeDevices"] != _hpe_pcie_devices(full)
         ):
             return data
-        system = {**full, **system}
+        # A projected Links object can omit Chassis. Discover from the full
+        # system while keeping the caller's projection in out.
+        system = full
 
     if not fields.isdisjoint(system):
         for key in fields:

@@ -160,6 +160,21 @@ def test_selected_functions_without_devices(hpe_proxy, query, expected):
     assert [p for p in seen if "/PCI" in p] == [CARDS, *COLLECTIONS]
 
 
+def test_nested_selection_does_not_hide_the_system_chassis(hpe_proxy):
+    documents, seen, read = hpe_proxy
+    chassis = "/redfish/v1/Chassis/7"
+    cards = f"{chassis}/PCIeDevices"
+    documents[SYSTEM]["Links"]["Chassis"] = [{"@odata.id": chassis}]
+    documents[cards] = {"Members": [{"@odata.id": f"{cards}/2"}]}
+    functions = f"{cards}/2/PCIeFunctions"
+    documents[functions] = {"Members": [{"@odata.id": f"{functions}/1"}]}
+
+    body = read("?$select=Links/ManagedBy,PCIeFunctions")
+    assert body["PCIeFunctions"] == [FUNCTIONS[1]]
+    assert CARDS not in seen
+    assert "Chassis" not in body.get("Links", {})
+
+
 @pytest.mark.parametrize("query", ["", "?$select=PCIeDevices,*"])
 @pytest.mark.parametrize(
     "native", [[], [{"@odata.id": f"{SYSTEM}/PCIeDevices/2/PCIeFunctions/9"}]]

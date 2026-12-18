@@ -50,6 +50,8 @@ def test_oem_pcie_function_navigation(mixed):
 
     def get(path, *args, **kwargs):
         seen.append(path)
+        if path == f"{oem}/4":
+            return Mock(status=503, dict={}, text="", getheader=lambda _: None)
         if path not in docs:
             return Mock(status=404, dict={}, text="", getheader=lambda _: None)
         return _static_response_for_get(path, (json.dumps(docs[path]), None))
@@ -87,6 +89,12 @@ def test_oem_pcie_function_navigation(mixed):
         assert seen[-1] == f"{cards}/191/Assembly"
         del docs[f"{oem}/5"]["FunctionNumber"]
         assert "PCIeFunctions" not in read(device)
+    else:
+        # An unavailable row must not break the other card's function links.
+        docs[oem]["Members"].insert(0, {"@odata.id": f"{oem}/4"})
+        assert read(f"{device}/PCIeFunctions") == collection
+        for index, number in enumerate(expected, 1):
+            assert read(f"{device}/PCIeFunctions/{index}")["FunctionId"] == number
 
 
 def test_missing_function_number_withholds_only_affected_group():
