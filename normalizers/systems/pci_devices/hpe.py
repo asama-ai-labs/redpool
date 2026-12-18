@@ -16,6 +16,7 @@
 
 from __future__ import annotations
 
+from collections import defaultdict
 import logging
 import re
 from typing import Any, Dict, Optional
@@ -147,8 +148,10 @@ def _hpe_pcie_interface(ctx: NormalizationContext) -> Dict[str, Any]:
     return {} if _is_hpe_pci_device(ctx) else pcie_interface(ctx)
 
 
-def _hpe_pcie_functions_link(ctx: NormalizationContext) -> Dict[str, Any]:
+def _hpe_pcie_functions_link(ctx: NormalizationContext) -> Dict[str, Any] | None:
     if _is_hpe_pci_device(ctx):
+        if _first_int(ctx.data.get("FunctionNumber")) is None:
+            return ctx.data.get("PCIeFunctions")
         return {"@odata.id": f"{rewrite_odata_id(ctx.odata_id)}/PCIeFunctions"}
     return pcie_functions_link(ctx)
 
@@ -244,7 +247,7 @@ class HpeSystemsPCIeDeviceNormalizer(BaseSystemsPCIeDeviceNormalizer):
             "Manufacturer": lambda ctx: normalize_vendor_id(_manufacturer_raw(ctx)),
             "Model": _model,
             "PCIeInterface": _hpe_pcie_interface,
-            "PCIeFunctions": _hpe_pcie_functions_link,
+            "PCIeFunctions": omit_if_null(_hpe_pcie_functions_link),
             "Status": _hpe_status,
             "Links": _hpe_links,
             "Oem": pci_device_oem,
@@ -513,24 +516,38 @@ def _hpe_systems_pcie_response_rewrite(
 # -----------------------------------------------------------------------------
 
 
+def hpe_member_ids(collection: dict[str, Any], prefix: str) -> tuple[list[str], bool]:
+    """Keep known members, but never count a partial or malformed collection."""
+    members = collection.get("Members") if isinstance(collection, dict) else None
+    if not isinstance(members, list):
+        return [], False
+    ids = []
+    for member in members:
+        link = member.get("@odata.id") if isinstance(member, dict) else None
+        if isinstance(link, str) and link.startswith(prefix + "/"):
+            key = link[len(prefix) + 1 :].rstrip("/")
+            if key and not any(c in key for c in "/?#") and key not in ids:
+                ids.append(key)
+    count = collection.get("Members@odata.count", len(members))
+    return ids, len(ids) == len(members) == count and not collection.get(
+        "Members@odata.nextLink"
+    )
+
+
+def _chassis_pcie_device_ids(client: Any, chassis: str) -> list[str]:
+    """Some iLO versions advertise members with blank @odata.id."""
+    try:
+        prefix = f"{chassis}/PCIeDevices"
+        return hpe_member_ids(redfish_get_json(client, prefix), prefix)[0]
+    except Exception:
+        return []
+
+
 def hpe_chassis_pcie_devices_empty(
     client: Any, chassis: str = _DEFAULT_CHASSIS
 ) -> bool:
-    """Return True if {chassis}/PCIeDevices is missing, has no Members, or all Members lack @odata.id.
-
-    Some iLO firmware versions return Members with blank @odata.id, making
-    the collection unusable even though Members@odata.count > 0.
-    """
-    try:
-        coll = redfish_get_json(client, f"{chassis}/PCIeDevices")
-        if not coll:
-            return True
-        members = coll.get("Members") or []
-        return not any(
-            isinstance(m, dict) and (m.get("@odata.id") or "").strip() for m in members
-        )
-    except Exception:
-        return True
+    """Return True when the chassis has no linked PCIe devices."""
+    return not _chassis_pcie_device_ids(client, chassis)
 
 
 def hpe_systems_pcie_fallback_rewrite(path: str) -> tuple[str, str, str]:
@@ -581,7 +598,7 @@ def build_synthetic_pcie_function_from_pcidevice(
 ) -> Dict[str, Any]:
     """Build a minimal PCIeFunction resource from HpeServerPciDevice (or normalized PCIeDevice) for gofish.
 
-    function_index is 1-based; used for Id, FunctionId, and Name (e.g. "Function 2").
+    function_index is the 1-based resource Id. FunctionId comes from iLO.
     """
     oem = (device_body.get("Oem") or {}).get("Hpe") or {}
     vid = oem.get("VendorID") or device_body.get("VendorID")
@@ -691,54 +708,45 @@ def get_hpe_pcidevice_grouping(
     group_id is the minimum Id in the group (string). Used to collapse multiple
     functions (e.g. PCIDevices/1 and /2 same card) into one PCIeDevice with N functions.
     """
+    return hpe_pcidevice_groups(client, collection_path)[0]
+
+
+def hpe_pcidevice_groups(
+    client: Any,
+    collection_path: str,
+    *,
+    collection: Dict[str, Any] | None = None,
+) -> tuple[Dict[str, list[str]], bool]:
+    """Keep the device but withhold its function ordinals if a port is unknown."""
     out: Dict[str, list[str]] = {}
     try:
-        coll = redfish_get_json(client, collection_path)
-        if not coll:
-            return out
-        members = coll.get("Members") or []
-        if not members:
-            return out
-        # Collect (key, id, function_number) for each member
-        entries: list[tuple[tuple, str, int]] = []
-        for m in members:
-            if not isinstance(m, dict):
-                continue
-            odata_id = (m.get("@odata.id") or "").strip()
-            if not odata_id:
-                continue
-            path = odata_id.split("?", 1)[0]
-            if not path.startswith("/"):
-                path = "/redfish/v1/" + path.lstrip("/")
-            dev = redfish_get_json(client, path)
-            if not dev:
-                continue
+        if collection is None:
+            collection = redfish_get_json(client, collection_path)
+        ids, complete = hpe_member_ids(collection, collection_path)
+        if not ids or not complete:
+            return {}, False
+        by_key: dict[tuple, list[tuple[str, int | None]]] = defaultdict(list)
+        for dev_id in ids:
+            dev = redfish_get_json(client, f"{collection_path}/{dev_id}")
+            if not dev or str(dev.get("Id", dev_id)) != dev_id:
+                return {}, False
             key = _physical_device_key(dev)
-            dev_id = dev.get("Id")
-            if dev_id is None:
-                parts = path.rstrip("/").split("/")
-                dev_id = parts[-1] if parts else ""
-            dev_id = str(dev_id)
-            fn = dev.get("FunctionNumber")
-            if not isinstance(fn, int):
-                fn = 0
-            entries.append((key, dev_id, fn))
-        # Group by key; within group sort by FunctionNumber then Id
-        from collections import defaultdict
-
-        by_key: Dict[tuple, list[tuple[str, int]]] = defaultdict(list)
-        for key, dev_id, fn in entries:
+            fn = _first_int(dev.get("FunctionNumber"))
             by_key[key].append((dev_id, fn))
-        for key, ids_fns in by_key.items():
-            ids_fns.sort(key=lambda x: (x[1], x[0]))
-            ordered_ids = [x[0] for x in ids_fns]
+        for ports in by_key.values():
             group_id = min(
-                ordered_ids, key=lambda i: (int(i) if str(i).isdigit() else 999999, i)
+                (i for i, _ in ports),
+                key=lambda i: (int(i) if i.isdigit() else 999999, i),
             )
-            out[group_id] = ordered_ids
+            by_number = {n: i for i, n in ports if n is not None}
+            if len(by_number) != len(ports):
+                complete = False
+                out[group_id] = []
+            else:
+                out[group_id] = [by_number[n] for n in sorted(by_number)]
     except Exception:
-        pass
-    return out
+        return {}, False
+    return out, complete
 
 
 # -----------------------------------------------------------------------------
@@ -747,7 +755,7 @@ def get_hpe_pcidevice_grouping(
 
 
 def _hpe_resolve_backend(client: Any, path: str) -> tuple[str, str, str]:
-    """Resolve backend: use Systems/PCIDevices when the system's Chassis PCIeDevices is empty."""
+    """Prefer chassis devices, but keep the system's individual OEM rows reachable."""
     begin_system_chassis_memo()
     system_id = _system_id_from_path(path)
     chassis = chassis_for_system(client, system_id) if system_id else None
@@ -755,50 +763,65 @@ def _hpe_resolve_backend(client: Any, path: str) -> tuple[str, str, str]:
     from_default, to_default = _hpe_systems_pcie_response_rewrite(path, chassis)
     if not _CHASSIS_PCIE_RE.search(default_backend):
         return (default_backend, from_default, to_default)
-    if not hpe_chassis_pcie_devices_empty(client, chassis or _DEFAULT_CHASSIS):
+    cards = _chassis_pcie_device_ids(client, chassis or _DEFAULT_CHASSIS)
+    device_id = default_backend.removeprefix(from_default).lstrip("/").partition("/")[0]
+    if not cards:
+        return hpe_systems_pcie_fallback_rewrite(path)
+    if not device_id or device_id in cards:
         return (default_backend, from_default, to_default)
-    return hpe_systems_pcie_fallback_rewrite(path)
+    # On the DL380 the chassis lists physical cards, while a separate OEM
+    # alias addresses exactly one PCI function. Rewrite just that row.
+    backend, source, target = hpe_systems_pcie_fallback_rewrite(path)
+    return backend, f"{source}/{device_id}", f"{target}/{device_id}"
 
 
 def _hpe_on_backend_error(
     call: RewriteCall, status: int
 ) -> Optional[tuple[Dict[str, Any], int]]:
-    """When backend returns non-200 and path is PCIeFunctions, synthesize collection or function.
+    """Synthesize missing functions only for OEM PCIDevices on a 404.
 
     Uses get_hpe_pcidevice_grouping so multi-function devices (same bus/device)
     produce N PCIeFunctions, each built from the corresponding backend PCIDevice.
     """
-    client, path = call.client, call.path
-    from_prefix, to_prefix = call.from_prefix, call.to_prefix
-    if "/PCIeDevices/" not in path or "/PCIeFunctions" not in path:
+    if status != 404 or "/PCIDevices/" not in call.backend_path:
         return None
-    path_parts = path.rstrip("/").split("/")
+    path = call.path.rstrip("/")
+    device_odata_id, marker, suffix = path.partition("/PCIeFunctions")
+    if not marker or (suffix and not re.fullmatch(r"/[1-9][0-9]*", suffix)):
+        return None
+    client = call.client
+    device_id = device_odata_id.rsplit("/", 1)[-1]
     try:
-        pcie_dev_idx = path_parts.index("PCIeDevices")
-        if pcie_dev_idx + 1 >= len(path_parts):
-            return None
-        device_id = path_parts[pcie_dev_idx + 1]
-        device_odata_id = f"{to_prefix.rstrip('/')}/{device_id}"
-        collection_path = from_prefix.rstrip("/")
-        grouping = get_hpe_pcidevice_grouping(client, collection_path)
-        backend_ids = grouping.get(device_id, [device_id])
+        if call.to_prefix == device_odata_id:
+            # A row alias on a chassis-backed system has one function.
+            dev_body = redfish_get_json(client, call.from_prefix)
+            if not dev_body or _first_int(dev_body.get("FunctionNumber")) is None:
+                return None
+            backend_ids = [device_id]
+        else:
+            grouping = get_hpe_pcidevice_grouping(client, call.from_prefix)
+            backend_ids = grouping.get(device_id, [])
+            if device_id not in grouping and any(
+                device_id in ids for ids in grouping.values()
+            ):
+                # Directly addressed non-leading rows still represent one port.
+                backend_ids = [device_id]
+            if not backend_ids:
+                return None
+            dev_body = None
         # Request for single function: .../PCIeFunctions/{n}
-        if path_parts[-2] == "PCIeFunctions" and path_parts[-1] != "PCIeFunctions":
-            func_idx_str = path_parts[-1]
-            try:
-                func_idx = int(func_idx_str)
-            except ValueError:
+        if suffix:
+            func_idx = int(suffix[1:])
+            if func_idx > len(backend_ids):
                 return None
-            if func_idx < 1 or func_idx > len(backend_ids):
+            if dev_body is None:
+                bid = backend_ids[func_idx - 1]
+                dev_body = redfish_get_json(client, f"{call.from_prefix}/{bid}")
+            if not dev_body or _first_int(dev_body.get("FunctionNumber")) is None:
                 return None
-            bid = backend_ids[func_idx - 1]
-            dev_body = redfish_get_json(client, f"{collection_path}/{bid}")
-            if not dev_body:
-                return None
-            func_odata_id = f"{device_odata_id}/PCIeFunctions/{func_idx}"
             body = build_synthetic_pcie_function_from_pcidevice(
                 dev_body,
-                func_odata_id,
+                path,
                 device_odata_id,
                 function_index=func_idx,
             )
@@ -811,7 +834,7 @@ def _hpe_on_backend_error(
         coll_odata_id = f"{device_odata_id}/PCIeFunctions"
         body = build_synthetic_pcie_function_collection(coll_odata_id, member_ids)
         return (body, 200)
-    except (ValueError, IndexError, Exception):
+    except Exception:
         return None
 
 
@@ -820,8 +843,8 @@ def _evaluate_hpe_systems_pcie_device(
 ) -> Dict[str, Any]:
     """Apply the HPE Systems PCIeDevice field map.
 
-    The client path is a rewrite of Chassis/PCIeDevices, so it is not a backend
-    resource the proxy can classify. This module owns that normalization.
+    Neither the chassis nor the OEM device is available at the public path
+    the proxy would probe to classify it.
     """
     ctx = NormalizationContext(
         data=body,
@@ -847,8 +870,10 @@ def _hpe_after_200_merge(call: RewriteCall, body: Dict[str, Any]) -> Dict[str, A
         )
         return evaluate(COLLECTION_MAPPING, ctx)
     parts = backend_path.rstrip("/").split("/")
-    if len(parts) != 7 or parts[5] != "PCIeDevices":
+    if len(parts) != 7:
         return body
+    if parts[5] == "PCIDevices":
+        return _evaluate_hpe_systems_pcie_device(body, client)
     if not _CHASSIS_PCIE_RE.search(backend_path):
         return body
     system_base = to_prefix[: -len("/PCIeDevices")]
@@ -861,23 +886,6 @@ def _hpe_after_200_merge(call: RewriteCall, body: Dict[str, Any]) -> Dict[str, A
     return _evaluate_hpe_systems_pcie_device(merged, client)
 
 
-def _hpe_should_normalize_single(path: str, backend_path: str) -> bool:
-    """True when the proxy should run the registered single-resource normalizer.
-
-    A Chassis PCIeDevice served at Systems/PCIeDevices is normalized in
-    ``_hpe_after_200_merge``. Asking the proxy to normalize that client path
-    looks up a URL the BMC does not have.
-    """
-    parts = backend_path.rstrip("/").split("/")
-    if len(parts) != 7:
-        return False
-    if parts[5] == "PCIeDevices":
-        return False
-    if parts[5] == "PCIDevices":
-        return path.count("PCIeDevices") >= 1 and "/PCIeFunctions" not in path
-    return False
-
-
 register_request_rewrite(
     RequestRewriteRule(
         vendor="HPE",
@@ -887,6 +895,5 @@ register_request_rewrite(
         resolve_backend=_hpe_resolve_backend,
         on_backend_error=_hpe_on_backend_error,
         after_200_merge=_hpe_after_200_merge,
-        should_normalize_single=_hpe_should_normalize_single,
     )
 )

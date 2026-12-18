@@ -14,69 +14,57 @@ from redpool.redfish_client import _static_response_for_get
 SYSTEM = "/redfish/v1/Systems/1"
 CARDS = "/redfish/v1/Chassis/1/PCIeDevices"
 
+DEVICES = [{"@odata.id": f"{SYSTEM}/PCIeDevices/{i}"} for i in (1, 2)]
+FUNCTIONS = [{"@odata.id": f"{SYSTEM}/PCIeDevices/{i}/PCIeFunctions/1"} for i in (1, 2)]
+COLLECTIONS = [f"{CARDS}/{i}/PCIeFunctions" for i in (1, 2)]
+LINKS_ONLY = {"PCIeFunctions": FUNCTIONS}
+COUNT_ONLY = {"PCIeFunctions@odata.count": 2}
+BOTH = {**LINKS_ONLY, **COUNT_ONLY}
+
 
 @pytest.mark.parametrize(
-    ("query", "enrich"),
+    ("query", "expected"),
     [
-        ("?$select=PCIeDevices", False),
-        ("?$select=PCIeDevices,PCIeFunctionsFoo", False),
-        ("?%24select=Name%2CPCIeDevices", False),
-        ("?$select=PCIeDevices&$select=Name", False),
-        ("", True),
-        ("?$select=", True),
-        ("?$select=*", True),
-        ("?$select=PCIeDevices,PCIeFunctions", True),
-        ("?$select=PCIeDevices,PCIeFunctions/Name", True),
-        ("?$select=PCIeDevices&$select=PCIeFunctions%40odata.count", True),
+        ("?$select=PCIeDevices", {}),
+        ("?$select=PCIeDevices,PCIeFunctionsFoo", {}),
+        ("?%24select=Name%2CPCIeDevices", {}),
+        ("?$select=PCIeDevices&$select=Name", {}),
+        ("", BOTH),
+        ("?$select=", BOTH),
+        ("?$select=*", BOTH),
+        ("?$select=PCIeDevices,PCIeFunctions", LINKS_ONLY),
+        ("?$select=PCIeDevices,PCIeFunctions/Name", LINKS_ONLY),
+        ("?$select=PCIeDevices&$select=PCIeFunctions%40odata.count", COUNT_ONLY),
     ],
 )
-def test_device_selection_controls_function_requests(query, enrich):
-    devices = [f"{SYSTEM}/PCIeDevices/{i}" for i in (1, 2)]
-    collections = [f"{device}/PCIeFunctions" for device in devices]
-    functions = [{"@odata.id": f"{path}/1"} for path in collections]
+def test_device_selection_controls_function_requests(query, expected):
     documents = {
         CARDS: {"Members": [{"@odata.id": f"{CARDS}/{i}"} for i in (1, 2)]},
-        **{path: {"Members": [link]} for path, link in zip(collections, functions)},
+        **{path: {"Members": [{"@odata.id": f"{path}/1"}]} for path in COLLECTIONS},
     }
     client = Mock()
     client.get.side_effect = lambda path, *_: _static_response_for_get(
         path, (json.dumps(documents[path]), None)
     )
-    system = {"PCIeDevices": [{"@odata.id": f"{SYSTEM}/PCIeDevices"}]}
+    system = {
+        "PCIeDevices": [{"@odata.id": f"{SYSTEM}/PCIeDevices"}],
+        "Links": {"Chassis": [{"@odata.id": "/redfish/v1/Chassis/1"}]},
+    }
 
     result = expand_system_response_hpe(system, SYSTEM + query, client)
 
-    assert result["PCIeDevices"] == [{"@odata.id": path} for path in devices]
+    assert result["PCIeDevices"] == DEVICES
     assert [call.args[0] for call in client.get.call_args_list] == (
-        [CARDS, *collections] if enrich else [CARDS]
+        [CARDS, *COLLECTIONS] if expected else [CARDS]
     )
-    if enrich:
-        assert result["PCIeFunctions"] == functions
-        assert result["PCIeFunctions@odata.count"] == 2
-    else:
-        assert "PCIeFunctions" not in result
-        assert "PCIeFunctions@odata.count" not in result
+    assert {
+        k: v for k, v in result.items() if k.startswith("PCIeFunctions")
+    } == expected
 
 
-@pytest.mark.parametrize("fixed_backend", [False, True], ids=["endpoint", "fixed"])
-@pytest.mark.parametrize(
-    ("query", "enrich"),
-    [
-        ("?$select=PCIeDevices", False),
-        ("?$select=PCIeDevices/Name", False),
-        ("?$select=PCIeDevices,PCIeFunctions/Name", True),
-        ("?$select=PCIeDevices,PCIeFunctions%2FName", True),
-        ("/?$select=PCIeDevices,PCIeFunctions", True),
-        ("?$expand=Links/Chassis", True),
-        ("?$select=PCIeDevices,*", True),
-    ],
-)
-def test_proxy_hpe_pcie_requests(monkeypatch, fixed_backend, query, enrich):
-    devices = [f"{SYSTEM}/PCIeDevices/{i}" for i in (1, 2)]
+@pytest.fixture(params=[False, True], ids=["endpoint", "fixed"])
+def hpe_proxy(request, monkeypatch):
     cards = [f"{CARDS}/{i}" for i in (1, 2)]
-    # Fixed backends route nested requests through the chassis rewrite.
-    # Endpoint mode fetches the system collection URLs directly.
-    collections = [f"{p}/PCIeFunctions" for p in (cards if fixed_backend else devices)]
     documents = {
         SYSTEM: {
             "@odata.id": SYSTEM,
@@ -99,13 +87,13 @@ def test_proxy_hpe_pcie_requests(monkeypatch, fixed_backend, query, enrich):
                 "@odata.type": "#PCIeFunctionCollection.PCIeFunctionCollection",
                 "Members": [{"@odata.id": f"{path}/1"}],
             }
-            for path in collections
+            for path in COLLECTIONS
         },
     }
     seen = []
 
     def get(path, *_, **__):
-        key = path.partition("?")[0].rstrip("/")
+        key = path if path in documents else path.partition("?")[0].rstrip("/")
         seen.append(key)
         if key not in documents:
             return Mock(status=404, text="", dict={}, getheader=lambda _: None)
@@ -119,22 +107,137 @@ def test_proxy_hpe_pcie_requests(monkeypatch, fixed_backend, query, enrich):
     )
     proxy = RedfishProxy()
     proxy.objecttype_cache = InMemoryCache(ttl_seconds=60)
-    if fixed_backend:
+    if request.param:
         args = {"backend_client": client, "server_metadata": meta}
     else:
         monkeypatch.setattr(proxy, "_get_client_for_request", lambda *_: (client, meta))
         args = {"redfish_endpoint": client.base_url}
 
-    body, _, status, norm, _ = proxy.proxy_request(SYSTEM + query, **args)
-    assert (status, norm) == (200, "normalized")
-    assert body["PCIeDevices"] == [{"@odata.id": path} for path in devices]
-    assert [path for path in seen if path.endswith("/PCIeFunctions")] == (
-        collections if enrich else []
+    def read(query):
+        body, _, status, norm, _ = proxy.proxy_request(SYSTEM + query, **args)
+        assert (status, norm) == (200, "normalized")
+        return body
+
+    return documents, seen, read
+
+
+@pytest.mark.parametrize(
+    ("query", "expected"),
+    [
+        ("?$select=PCIeDevices", {}),
+        ("?$select=PCIeDevices/Name", {}),
+        ("?$select=PCIeDevices,PCIeFunctions/Name", LINKS_ONLY),
+        ("?$select=PCIeDevices,PCIeFunctions%2FName", LINKS_ONLY),
+        ("/?$select=PCIeDevices,PCIeFunctions", LINKS_ONLY),
+        ("?$select=PCIeDevices,PCIeFunctions@odata.count", COUNT_ONLY),
+        ("?$expand=Links/Chassis", BOTH),
+        ("?$select=PCIeDevices,*", BOTH),
+    ],
+)
+def test_proxy_hpe_pcie_requests(hpe_proxy, query, expected):
+    _, seen, read = hpe_proxy
+    body = read(query)
+    assert body["PCIeDevices"] == DEVICES
+    assert [p for p in seen if "/PCI" in p] == (
+        [CARDS, *COLLECTIONS] if expected else [CARDS]
     )
-    if enrich:
-        assert body["PCIeFunctions"] == [
-            {"@odata.id": f"{path}/PCIeFunctions/1"} for path in devices
-        ]
+    assert {k: v for k, v in body.items() if k.startswith("PCIeFunctions")} == expected
+
+
+@pytest.mark.parametrize(
+    ("query", "expected"),
+    [
+        ("?$select=PCIeFunctions", LINKS_ONLY),
+        ("?$select=PCIeFunctions%2FName", LINKS_ONLY),
+        ("?$select=PCIeFunctions%40odata.count", COUNT_ONLY),
+        ("?$select=PCIeFunctions&$select=PCIeFunctions@odata.count", BOTH),
+    ],
+)
+def test_selected_functions_without_devices(hpe_proxy, query, expected):
+    _, seen, read = hpe_proxy
+    body = read(query)
+    assert {k: v for k, v in body.items() if not k.startswith("@odata.")} == expected
+    assert [p for p in seen if "/PCI" in p] == [CARDS, *COLLECTIONS]
+
+
+@pytest.mark.parametrize("query", ["", "?$select=PCIeDevices,*"])
+@pytest.mark.parametrize(
+    "native", [[], [{"@odata.id": f"{SYSTEM}/PCIeDevices/2/PCIeFunctions/9"}]]
+)
+def test_preserves_native_function_membership(hpe_proxy, query, native):
+    documents, seen, read = hpe_proxy
+    documents[SYSTEM].update(
+        {"PCIeFunctions": native, "PCIeFunctions@odata.count": len(native)}
+    )
+
+    body = read(query)
+
+    assert body["PCIeFunctions"] == native
+    assert body["PCIeFunctions@odata.count"] == len(native)
+    assert not any("/PCIeFunctions" in path for path in seen)
+
+
+@pytest.mark.parametrize("query", ["?$select=*", "?$select=Name,*"])
+def test_wildcard_without_pcie_fields_respects_proxy_projection(hpe_proxy, query):
+    _, seen, read = hpe_proxy
+    body = read(query)
+    assert not any(key.startswith("PCIe") for key in body)
+    assert not any("/PCI" in path for path in seen)
+
+
+@pytest.mark.parametrize("failure", ["missing", "short", "wrong-device"])
+def test_partial_chassis_functions_keep_devices_without_total(hpe_proxy, failure):
+    documents, _, read = hpe_proxy
+    if failure == "missing":
+        del documents[COLLECTIONS[1]]
+    elif failure == "short":
+        documents[COLLECTIONS[1]]["Members@odata.count"] = 2
     else:
-        assert "PCIeFunctions" not in body
+        documents[COLLECTIONS[1]]["Members"] = documents[COLLECTIONS[0]]["Members"]
+
+    body = read("")
+    assert body["PCIeDevices"] == DEVICES
+    assert body["PCIeFunctions"] == []
+    assert "PCIeFunctions@odata.count" not in body
+
+
+def test_mixed_blank_chassis_members_preserve_known_devices(hpe_proxy):
+    documents, seen, read = hpe_proxy
+    documents[CARDS]["Members"].append({"@odata.id": ""})
+    body = read("")
+    assert body["PCIeDevices"] == DEVICES
+    assert "PCIeFunctions@odata.count" not in body
+    assert [p for p in seen if "/PCI" in p] == [CARDS]
+
+
+@pytest.mark.parametrize("failure", [None, "missing-number", "missing-row"])
+def test_oem_devices_and_functions_share_one_walk(hpe_proxy, failure):
+    documents, seen, read = hpe_proxy
+    documents[CARDS]["Members"] = [{"@odata.id": ""}] if failure else []
+    oem = f"{SYSTEM}/PCIDevices"
+    rows = [f"{oem}/{i}" for i in (1, 2, 3)]
+    documents[oem] = {"Members": [{"@odata.id": row} for row in rows]}
+    for row, bus, number in zip(rows, (1, 2, 1), (3, 0, 0)):
+        documents[row] = {"BusNumber": bus, "DeviceNumber": 0, "FunctionNumber": number}
+    if failure == "missing-number":
+        del documents[rows[-1]]["FunctionNumber"]
+    elif failure == "missing-row":
+        del documents[rows[-1]]
+
+    body = read("")
+    assert [p for p in seen if "/PCI" in p] == [CARDS, oem, *rows]
+    assert body["PCIeDevices"] == (
+        DEVICES
+        if failure != "missing-row"
+        else [*DEVICES, {"@odata.id": f"{SYSTEM}/PCIeDevices/3"}]
+    )
+    if failure:
+        assert body["PCIeFunctions"] == []
         assert "PCIeFunctions@odata.count" not in body
+    else:
+        assert body["PCIeFunctions"] == [
+            FUNCTIONS[0],
+            {"@odata.id": f"{SYSTEM}/PCIeDevices/1/PCIeFunctions/2"},
+            FUNCTIONS[1],
+        ]
+        assert body["PCIeFunctions@odata.count"] == 3
