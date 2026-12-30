@@ -20,22 +20,27 @@ from urllib.parse import parse_qs
 from redpool.redfish_client import redfish_get_json
 
 from ..._shared.system_chassis import chassis_from_system_body
-from ...optional import OMIT
+from ...optional import OMIT, optional
 from ...system_expanders import register_system_response_expander
 from ...types import NormalizationContext
 from ...url_rewrites import rewrite_odata_id
+from ..pci_devices.hpe import hpe_member_ids, hpe_pcidevice_groups
 from .base import BaseComputerSystemNormalizer
 
 
-def _hpe_pcie_devices(ctx: NormalizationContext) -> Dict[str, Any] | List[Any]:
+class _UnreportedLinks(list):
+    """Keep the field map's [] default distinct from an explicit native array."""
+
+
+def _hpe_pcie_devices(system: dict[str, Any]) -> Dict[str, Any] | List[Any]:
     """Return PCIeDevices link, promoting HPE OEM PCIDevices when present."""
-    standard = ctx.data.get("PCIeDevices")
+    standard = system.get("PCIeDevices")
     if isinstance(standard, dict) and standard.get("@odata.id"):
         return standard
-    if isinstance(standard, list) and standard:
+    if isinstance(standard, list):
         return standard
 
-    hpe_links = (ctx.data.get("Oem") or {}).get("Hpe", {}).get("Links", {})
+    hpe_links = (system.get("Oem") or {}).get("Hpe", {}).get("Links", {})
     pci_devices = hpe_links.get("PCIDevices")
     if isinstance(pci_devices, list) and pci_devices:
         first = pci_devices[0]
@@ -44,7 +49,7 @@ def _hpe_pcie_devices(ctx: NormalizationContext) -> Dict[str, Any] | List[Any]:
     if isinstance(pci_devices, dict) and pci_devices.get("@odata.id"):
         return [{"@odata.id": rewrite_odata_id(pci_devices["@odata.id"])}]
 
-    return standard if standard is not None else []
+    return _UnreportedLinks()
 
 
 def _hpe_system_oem(ctx: NormalizationContext) -> Dict[str, Any]:
@@ -115,7 +120,12 @@ class HPEComputerSystemNormalizer(BaseComputerSystemNormalizer):
         base = super().field_map()
         return {
             **base,
-            "PCIeDevices": _hpe_pcie_devices,
+            "PCIeDevices": lambda ctx: _hpe_pcie_devices(ctx.data),
+            "PCIeDevices@odata.count": optional("PCIeDevices@odata.count"),
+            "PCIeFunctions": lambda ctx: ctx.data.get(
+                "PCIeFunctions", _UnreportedLinks()
+            ),
+            "PCIeFunctions@odata.count": optional("PCIeFunctions@odata.count"),
             "HostWatchdogTimer": lambda _ctx: OMIT,
             "MemorySummary": _hpe_memory_summary,
             "Oem": _hpe_system_oem,
@@ -127,141 +137,70 @@ class HPEComputerSystemNormalizer(BaseComputerSystemNormalizer):
 # -----------------------------------------------------------------------------
 
 
+def _oem_pcie_links(
+    client: Any, path: str, want_functions: bool
+) -> tuple[list[dict[str, str]], list[dict[str, str]] | None]:
+    """Match the rewrite's one-based function URIs in FunctionNumber order."""
+    oem = f"{path}/PCIDevices"
+    collection = redfish_get_json(client, oem)
+    groups, complete = hpe_pcidevice_groups(client, oem, collection=collection)
+    ids = sorted(groups, key=lambda i: (int(i) if i.isdigit() else 999, i))
+    if not ids:
+        ids, _ = hpe_member_ids(collection, oem)
+    public = f"{path}/PCIeDevices"
+    devices = [{"@odata.id": f"{public}/{i}"} for i in ids]
+    if not want_functions or not complete:
+        return devices, None
+    return devices, [
+        {"@odata.id": f"{public}/{i}/PCIeFunctions/{n}"}
+        for i in ids
+        for n in range(1, len(groups[i]) + 1)
+    ]
+
+
 def _expand_hpe_system_pcie_devices(
-    data: Dict[str, Any],
-    path: str,
-    client: Any,
-) -> Dict[str, Any]:
-    """Expand PCIeDevices for HPE systems.
+    system: dict[str, Any], path: str, client: Any, want_functions: bool
+) -> tuple[Any, list[dict[str, str]] | None]:
+    """Return public device links and, only for complete membership, functions."""
+    devices = _hpe_pcie_devices(system)
+    public = f"{path}/PCIeDevices"
+    if not isinstance(devices, list) or not devices:
+        return devices, None
 
-    Preferred source is the system's Chassis PCIeDevices so that we get full PCIeDevice
-    resources. When that collection is missing or empty (some HPE models),
-    fall back to Systems/1/PCIDevices but expose the canonical
-    Systems/1/PCIeDevices/{id} URIs so generic Redfish clients can follow them.
-    """
-    pcie_devices = data.get("PCIeDevices")
-    if not isinstance(pcie_devices, list) or len(pcie_devices) != 1:
-        return data
-    link = pcie_devices[0]
-    if not isinstance(link, dict):
-        return data
-    odata_id = (link.get("@odata.id") or "").strip()
-    if not odata_id.endswith("/PCIeDevices"):
-        return data
-    if "/Systems/" not in path or path.rstrip("/").count("/") < 3:
-        return data
-    system_base = odata_id[: -len("/PCIeDevices")]
-    chassis = chassis_from_system_body(data) or "/redfish/v1/Chassis/1"
-    chassis_prefix = f"{chassis}/PCIeDevices"
-    systems_prefix = f"{system_base}/PCIeDevices"
-    chassis_coll = redfish_get_json(client, chassis_prefix)
-
-    chassis_links: list[Dict[str, Any]] = []
-    if chassis_coll:
-        coll = chassis_coll
-        for m in coll.get("Members") or []:
-            odata = (m.get("@odata.id") or "").strip() if isinstance(m, dict) else ""
-            if odata:
-                chassis_links.append(
-                    {"@odata.id": odata.replace(chassis_prefix, systems_prefix)}
-                )
-
-    if chassis_links:
-        data = dict(data)
-        data["PCIeDevices"] = chassis_links
-        return data
-
-    # Fallback: Chassis PCIeDevices missing, empty, or members lack @odata.id
-    # (some iLO firmware returns blank @odata.id).  Use Systems/PCIDevices instead.
-    pcidev_path = system_base.rstrip("/") + "/PCIDevices"
-    pcidev_coll = redfish_get_json(client, pcidev_path)
-    members: list[Dict[str, Any]] = []
-    if pcidev_coll:
-        members = pcidev_coll.get("Members") or []
-
-    if not members:
-        return data
-
-    data = dict(data)
-    # Group backend PCIDevices by physical device so multi-function cards
-    # appear as a single PCIeDevice (the collector sees function_count > 1).
-    from normalizers.systems.pci_devices.hpe import get_hpe_pcidevice_grouping
-
-    pcidev_path = system_base.rstrip("/") + "/PCIDevices"
-    grouping = get_hpe_pcidevice_grouping(client, pcidev_path)
-    if grouping:
-        pcie_links = [
-            {"@odata.id": f"{systems_prefix}/{gid}"}
-            for gid in sorted(
-                grouping, key=lambda i: (int(i) if i.isdigit() else 999, i)
-            )
-        ]
+    # A promoted OEM collection is served by the chassis rewrite when possible.
+    # Keep its source until we have read the matching function collections.
+    if devices == [{"@odata.id": public}]:
+        chassis = chassis_from_system_body(system) or "/redfish/v1/Chassis/1"
+        source = f"{chassis}/PCIeDevices"
+        ids, complete = hpe_member_ids(redfish_get_json(client, source), source)
+        if not ids:
+            # iLO can return a chassis collection with only blank @odata.id.
+            links, functions = _oem_pcie_links(client, path, want_functions)
+            return links or devices, functions
+        devices = [{"@odata.id": f"{public}/{i}"} for i in ids]
     else:
-        pcie_links = []
-        for m in members:
-            if not isinstance(m, dict):
-                continue
-            member_id = (m.get("@odata.id") or "").rstrip("/").split("/")[-1]
-            if member_id:
-                pcie_links.append({"@odata.id": f"{systems_prefix}/{member_id}"})
-    if not pcie_links:
-        return data
-    data["PCIeDevices"] = pcie_links
-    return data
+        # A native list already points at the backend's device resources.
+        source = public
+        ids, complete = hpe_member_ids({"Members": devices}, source)
+        complete = complete and len(ids) == system.get(
+            "PCIeDevices@odata.count", len(ids)
+        )
 
-
-def _enrich_hpe_system_pcie_functions(
-    data: Dict[str, Any],
-    path: str,
-    client: Any,
-    *,
-    proxy_request: Optional[Any] = None,
-    backend_client: Optional[Any] = None,
-    server_metadata: Optional[Any] = None,
-) -> Dict[str, Any]:
-    """Populate ComputerSystem.PCIeFunctions from each PCIeDevice's PCIeFunctions collection."""
-    if "/Systems/" not in path:
-        return data
-    suffix = path.rstrip("/").split("/Systems/")[-1]
-    if "/" in suffix:
-        return data
-    pcie_devices = data.get("PCIeDevices")
-    if not isinstance(pcie_devices, list) or len(pcie_devices) == 0:
-        return data
-    all_links: List[Dict[str, str]] = []
-    for item in pcie_devices:
-        if not isinstance(item, dict):
-            continue
-        odata_id = (item.get("@odata.id") or "").rstrip("/")
-        if not odata_id:
-            continue
-        pcie_functions_path = odata_id + "/PCIeFunctions"
-        coll: Optional[Dict[str, Any]] = None
-        if (
-            proxy_request is not None
-            and backend_client is not None
-            and server_metadata is not None
-        ):
-            coll, _, status, *_ = proxy_request(
-                path=pcie_functions_path,
-                method="GET",
-                backend_client=backend_client,
-                server_metadata=server_metadata,
-            )
-            if status != 200:
-                coll = None
-        else:
-            coll = redfish_get_json(client, pcie_functions_path)
-        if isinstance(coll, dict):
-            for m in coll.get("Members") or []:
-                if isinstance(m, dict) and m.get("@odata.id"):
-                    all_links.append({"@odata.id": m["@odata.id"]})
-    if not all_links:
-        return data
-    out = dict(data)
-    out["PCIeFunctions"] = all_links
-    out["PCIeFunctions@odata.count"] = len(all_links)
-    return out
+    if not want_functions or not complete:
+        return devices, None
+    functions = []
+    for i in ids:
+        uri = f"{source}/{i}/PCIeFunctions"
+        try:
+            members, complete = hpe_member_ids(redfish_get_json(client, uri), uri)
+        except Exception:
+            return devices, None
+        if not complete:
+            return devices, None
+        functions.extend(
+            {"@odata.id": f"{public}/{i}/PCIeFunctions/{n}"} for n in members
+        )
+    return devices, functions
 
 
 def expand_system_response_hpe(
@@ -273,35 +212,63 @@ def expand_system_response_hpe(
     backend_client: Optional[Any] = None,
     server_metadata: Optional[Any] = None,
 ) -> Dict[str, Any]:
-    """HPE system response expander: expand PCIeDevices from Chassis, then enrich PCIeFunctions."""
-    # A slash in a $select property path does not identify a child resource.
+    """Expand HPE PCIe links while respecting the proxy's prior projection."""
     path, _, query = path.partition("?")
-    data = _expand_hpe_system_pcie_devices(data, path, client)
-    # The proxy projects the system before expansion. Avoid one collection
-    # lookup per device when the client did not request function data.
-    # Match the top-level property names used by redpool.proxy._apply_select
-    # for comma-separated paths and repeated $select parameters.
-    if query:
-        values = parse_qs(query).get("$select", [])
-        selected = {
-            key.split("/", 1)[0].strip()
-            for value in values
-            for key in value.split(",")
-            if key.strip()
-        }
-        if selected and selected.isdisjoint(
-            {"*", "PCIeFunctions", "PCIeFunctions@odata.count"}
+    path = path.rstrip("/")
+    if not path.startswith("/redfish/v1/Systems/") or path.count("/") != 4:
+        return data
+    selected = {
+        key.split("/", 1)[0].strip()
+        for value in parse_qs(query).get("$select", [])
+        for key in value.split(",")
+        if key.strip()
+    }
+    fields = {"PCIeFunctions", "PCIeFunctions@odata.count"}
+    if selected and selected.isdisjoint(fields | {"PCIeDevices"}):
+        if "*" not in selected or "PCIeDevices" not in data:
+            return data
+    all_fields = not selected or "*" in selected
+    want_devices = all_fields or "PCIeDevices" in selected
+    want_functions = all_fields or not selected.isdisjoint(fields)
+
+    out = data.copy()
+    system = {k: v for k, v in data.items() if not isinstance(v, _UnreportedLinks)}
+    # Function-only selects lose the device list. Other projections can hide
+    # native function membership or Links.Chassis. Recover only missing inputs.
+    if (
+        selected
+        and proxy_request is not None
+        and (
+            (want_devices and "PCIeDevices" not in system)
+            or (want_functions and fields.isdisjoint(system))
+        )
+    ):
+        full = redfish_get_json(client, path)
+        if not full or (
+            "PCIeDevices" in system and system["PCIeDevices"] != _hpe_pcie_devices(full)
         ):
             return data
-    data = _enrich_hpe_system_pcie_functions(
-        data,
-        path,
-        client,
-        proxy_request=proxy_request,
-        backend_client=backend_client,
-        server_metadata=server_metadata,
-    )
-    return data
+        # A projected Links object can omit Chassis. Discover from the full
+        # system while keeping the caller's projection in out.
+        system = full
+
+    if not fields.isdisjoint(system):
+        for key in fields:
+            if key in system and (all_fields or key in selected):
+                out[key] = system[key]
+        want_functions = False
+    if want_devices or want_functions:
+        devices, functions = _expand_hpe_system_pcie_devices(
+            system, path, client, want_functions
+        )
+        if want_devices:
+            out["PCIeDevices"] = devices
+        if functions is not None:
+            if all_fields or "PCIeFunctions" in selected:
+                out["PCIeFunctions"] = functions
+            if all_fields or "PCIeFunctions@odata.count" in selected:
+                out["PCIeFunctions@odata.count"] = len(functions)
+    return out
 
 
 # Register so the proxy can look up by vendor
