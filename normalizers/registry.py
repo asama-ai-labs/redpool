@@ -124,3 +124,8 @@ def get_resource_entry(path_pattern: str) -> Optional[NormalizerEntry]:
 def get_collection_mapping(path_pattern: str) -> Optional[CollectionMapping]:
     """Look up the collection mapping for a path pattern."""
     return _collection_registry.get(path_pattern)
+
+
+def registered_path_patterns() -> tuple[str, ...]:
+    """Every resource and collection path pattern registered so far."""
+    return tuple(_registry) + tuple(_collection_registry)

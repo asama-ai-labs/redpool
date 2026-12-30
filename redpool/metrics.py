@@ -9,7 +9,7 @@ import threading
 import time
 from collections import Counter as _StatusCounter
 from collections import deque
-from typing import Deque, Dict, List, Tuple
+from typing import Deque, Dict, List, Optional, Tuple
 
 from prometheus_client import (
     REGISTRY,
@@ -148,6 +148,49 @@ NORMALIZATION_ERRORS = Counter(
     "Normalization failures that fell back to the original response",
     ["vendor", "model", "target", "path_pattern"],
 )
+
+# Replacement for a resource instance segment in a ``path_pattern`` label.
+_INSTANCE_SEGMENT = "{id}"
+_pattern_segments: Optional[frozenset[str]] = None
+
+
+def _known_path_segments() -> frozenset[str]:
+    """Segment names the normalizer registry knows (``Systems``, ``Processors``, ...)."""
+    global _pattern_segments
+    if _pattern_segments is None:
+        # Importing the package loads every normalizer module, which is what registers
+        # the patterns. Reading the registry alone would see an empty set.
+        import normalizers  # noqa: F401
+        from normalizers import registry
+
+        segments: set[str] = set()
+        for pattern in registry.registered_path_patterns():
+            segments.update(pattern.split("/"))
+        _pattern_segments = frozenset(segments)
+    return _pattern_segments
+
+
+def path_pattern(path: str) -> str:
+    """A bounded value for the ``path_pattern`` label of a Redfish path.
+
+    A raw path cannot be a Prometheus label. Every resource instance (each drive,
+    DIMM and processor), and every query string a client sends, would become its own
+    time series, and each one stayed in the proxy's ``/metrics`` until it restarted.
+    A fleet of servers would leave thousands of them behind from a handful of failed
+    normalizations.
+
+    Segments the normalizer registry knows are kept, so the label still says which
+    resource failed; every other segment is an instance ID and becomes ``{id}``.
+    """
+    resource_path = path.split("#", 1)[0].split("?", 1)[0]
+    parts = [part for part in resource_path.strip("/").split("/") if part]
+    if len(parts) >= 2 and parts[:2] == ["redfish", "v1"]:
+        parts = parts[2:]
+
+    known = _known_path_segments()
+    pattern = [part if part in known else _INSTANCE_SEGMENT for part in parts]
+    return "/" + "/".join(["redfish", "v1", *pattern])
+
 
 # ---------------------------------------------------------------------------
 # Cache metrics

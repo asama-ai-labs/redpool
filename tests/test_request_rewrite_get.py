@@ -155,6 +155,15 @@ def _error_count():
     return total
 
 
+def _error_path_patterns():
+    return {
+        sample.labels.get("path_pattern")
+        for family in metrics.NORMALIZATION_ERRORS.collect()
+        for sample in family.samples
+        if sample.name.endswith("_total") and sample.value
+    }
+
+
 def test_rewrite_rule_sees_path_without_query(monkeypatch):
     proxy, client, seen_paths = _fake_rule_proxy(
         monkeypatch, lambda **kw: kw["response_data"]
@@ -188,3 +197,6 @@ def test_normalizer_failure_on_rewrite_is_logged_and_counted(monkeypatch, caplog
     assert body["@odata.id"] == "/redfish/v1/Fake/1"
     assert _error_count() == pytest.approx(before + 1)
     assert "Normalization failed for /redfish/v1/Fake/1" in caplog.text
+    # The metric carries a bounded pattern, not the resource path, so every instance
+    # of the same resource counts against one series.
+    assert "/redfish/v1/{id}/{id}" in _error_path_patterns()
