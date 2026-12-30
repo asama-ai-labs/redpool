@@ -11,6 +11,7 @@ All notable changes to Redpool are recorded here. The format follows [Keep a Cha
 - An unreachable BMC now answers `502 Bad Gateway`, or `504 Gateway Timeout` when it does not respond in time, instead of `500` or `404`. The error log names the underlying exception.
 
 ### Fixed
+- Prevent eviction of per-BMC I/O locks while requests are waiting to acquire them.
 - A `$select` on a resource collection now filters the collection's members instead of
   deleting them. The selected names were projected onto the collection document, so
   `GET /redfish/v1/Systems?$select=Id,Name` answered with no `Members` and no

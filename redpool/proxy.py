@@ -12,8 +12,9 @@ import secrets
 import threading
 import time
 import traceback
+from contextlib import contextmanager
 from enum import Enum
-from typing import Any, Dict, Optional, Tuple
+from typing import Any, Dict, Iterator, Optional, Tuple
 from urllib.parse import ParseResult, parse_qs, urlparse
 
 import redfish
@@ -333,6 +334,7 @@ class RedfishProxy:
         # Serialize all upstream I/O per BMC (RLock: nested proxy_request / prefetch OK).
         self._bmc_io_locks: Dict[str, threading.RLock] = {}
         self._bmc_io_locks_guard = threading.Lock()
+        self._bmc_io_lock_reservations: Dict[str, int] = {}
 
         self.metadata_cache = InMemoryCache(
             ttl_seconds=cfg.metadata_ttl, name="metadata"
@@ -347,27 +349,48 @@ class RedfishProxy:
             ttl_seconds=cfg.response_ttl, name="response"
         )
 
-    def _bmc_io_lock(self, base_url: str) -> threading.RLock:
-        """Return the re-entrant I/O lock for *base_url* (one lock per BMC)."""
+    @contextmanager
+    def _bmc_io_lock(self, base_url: str) -> Iterator[Any]:
+        """Acquire the re-entrant I/O lock for *base_url*."""
         with self._bmc_io_locks_guard:
             lock = self._bmc_io_locks.get(base_url)
             if lock is None:
                 lock = threading.RLock()
                 self._bmc_io_locks[base_url] = lock
+
             self._target_last_used[base_url] = time.monotonic()
+
             evicted = self._evict_idle_targets(keep=base_url)
-        for client in evicted:
-            client.close()
-        return lock
+
+            self._bmc_io_lock_reservations[base_url] = (
+                self._bmc_io_lock_reservations.get(base_url, 0) + 1
+            )
+
+        try:
+            for client in evicted:
+                client.close()
+
+            lock.acquire()
+            try:
+                yield lock
+            finally:
+                lock.release()
+        finally:
+            with self._bmc_io_locks_guard:
+                reservations = self._bmc_io_lock_reservations
+                remaining = reservations[base_url] - 1
+                if remaining == 0:
+                    del reservations[base_url]
+                else:
+                    reservations[base_url] = remaining
 
     def _evict_idle_targets(self, keep: str) -> list:
         """Drop the least recently used targets once more than ``max_targets`` are tracked.
 
-        Caller holds ``_bmc_io_locks_guard``. A target whose lock is held (a request
-        is in flight) is skipped. Returns the clients to close; the caller closes
-        them outside the guard. ``keep`` is the target being requested now.
-        A thread that already fetched an evicted lock can briefly overlap with a
-        new thread on the same cold BMC; that only happens past the cap.
+        Caller holds ``_bmc_io_locks_guard``. Targets with outstanding lock
+        reservations or a currently held lock are skipped. Returns the clients
+        to close; the caller closes them outside the guard. ``keep`` is the
+        target being requested now.
         """
         if len(self._bmc_io_locks) <= self._max_targets:
             return []
@@ -380,6 +403,9 @@ class RedfishProxy:
         for url in stale:
             if len(self._bmc_io_locks) <= goal:
                 break
+            if self._bmc_io_lock_reservations.get(url, 0) > 0:
+                continue
+
             lock = self._bmc_io_locks[url]
             if not lock.acquire(blocking=False):
                 continue
